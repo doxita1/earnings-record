@@ -79,7 +79,7 @@ async function verifyDesktop() {
     assert.equal(hub.localUrl, 'http://127.0.0.1:3939')
     const health = await (await fetch(hub.localUrl + '/api/health')).json()
     assert.equal(health.ok, true)
-    assert.equal(health.version, '0.2.0')
+    assert.equal(health.version, '0.3.0')
     const home = await fetch(hub.localUrl)
     assert.equal(home.status, 200)
     assert.match(await home.text(), /MikuLedger/)

@@ -223,9 +223,16 @@ async function access(change?: Mutation): Promise<LedgerSnapshot> {
 
 export function loadLedger(): Promise<LedgerSnapshot> { return access() }
 
-export function applyRemoteChanges(changes: SyncChanges) {
+export function importBackupSnapshot(snapshot: LedgerSnapshot) {
+  return mergeChanges(snapshot)
+}
+
+export function applyRemoteChanges(changes: SyncChanges) { return mergeChanges(changes) }
+
+function mergeChanges(changes: SyncChanges | LedgerSnapshot) {
   return access(local => {
     const merged = mergeLedgerSnapshots(local, changes)
+    merged.orders.reduce((total,order)=>order.deletedAt ? total : addCents(total,order.amountCents),0)
     const orders = new Set(local.orders), types = new Set(local.orderTypes)
     return { orders: merged.orders.filter(item => !orders.has(item)), orderTypes: merged.orderTypes.filter(item => !types.has(item)), settings: merged.settings === local.settings ? undefined : merged.settings }
   })

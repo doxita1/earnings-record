@@ -29,4 +29,16 @@
   - `releases/latest/` 同步更新为 `v0.2.0`（含内置同步中心的 `MikuLedger.exe`、独立 `server/`、`启动手机同步服务.bat` 与部署文档）。
 - **总参谋验收结果**：60 项单元与真实服务端双端同步测试全部通过；Playwright 实测断网记账 ¥73.39 -> 联网自动同步 -> 独立手机端登录核对一致；实测启动打包后 `MikuLedger.exe` 且 `/api/health` 返回 `ok: true`；同步弹窗与二维码截图视觉验收通过（记入 1 项细节待下轮打磨：上次同步时间统一改为 `zh-CN` 格式）。
 
+## Iteration 3 · `v0.3.0` 月历账本 + 最近 XX 天趋势图 + 搜索筛选 + CSV/JSON 备份恢复 (`2026-12-08`)
+- **执行引擎**：`codex exec -m gpt-6.2-astra -c model_reasoning_effort="ultra" -c service_tier="fast"`
+- **核心交付**：
+  - 交互式月历账本（`#/calendar`）：7 列周一至周日网格、跨月/闰年支持、当月 KPI 汇总、4 级 Miku 青色热力、按类型过滤、点击任意日期查看明细并直接预填日期补录；手机端底栏均衡升级为 4 键（`总览 / 日历 / 记一笔 / 记录`）。
+  - 响应式 SVG 每日趋势图（`TrendChart.tsx`）：总览页展示最近 `XX` 天走势，单类型详情页展示「当前类型 vs 同期全部类型」双层对比柱状图，点击单日支持快捷筛选当天记录，手机端支持分段翻页浏览。
+  - 智能搜索与状态筛选（`RecordList.tsx`）：支持标题/客户/备注/类型实时检索、`/` 快捷键聚焦、已收/待结算筛选（附待收总额提醒）及筛选合计。
+  - 安全数据备份与导出（`exportImport.ts`, `DataModal.tsx`）：UTF-8 BOM Excel/WPS 兼容 CSV 导出（含防公式注入转义）、JSON 完整备份与基于 LWW 的无损合并恢复。
+  - 修复 `SyncModal.tsx` 上次同步时间本地化为中文 24 小时制。
+  - 同步 `android/` 至 `versionCode 3 / versionName 0.3.0`，更新 `releases/latest/` 为 `v0.3.0`。
+- **总参谋验收结果**：83 项单元测试与服务端同步测试 100% 通过；10 张桌面/手机多主题截图逐张复审通过；`MikuLedger.exe` 内置同步中心启动健康检查 `version: 0.3.0` 通过；远程 GitHub Actions `v0.2.0` Android APK 构建已确认 `success`！记入 3 项像素级微调并入 Iteration 4（搜索框最小宽度防占位文字微裁切、手机顶栏云图标间距、手机趋势图底部操作条同行对齐）。
+
+
 

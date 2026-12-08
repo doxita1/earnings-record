@@ -14,7 +14,7 @@ function localDateString(date: Date): string {
 }
 
 /** Local noon avoids UTC conversion and midnight offset changes at DST boundaries. */
-function parseLocalDate(value: string): Date {
+export function parseLocalDate(value: string): Date {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (!match) throw new RangeError('日期格式应为 YYYY-MM-DD')
   const date = new Date(2000, 0, 1, 12)

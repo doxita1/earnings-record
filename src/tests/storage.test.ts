@@ -22,6 +22,21 @@ afterEach(() => vi.unstubAllGlobals())
 const input: OrderInput = { typeId: 'type-ppt', date: '2024-02-29', amountCents: 1999, title: '封面', client: '', note: '', status: 'paid' }
 
 describe('本地降级存储', () => {
+  it('导入旧备份不覆盖较新记录，重复导入不增加单数', async () => {
+    const snapshot = await db.saveOrder(input)
+    const order = snapshot.orders[0]
+    const backup = { ...snapshot, orders: [{ ...order, title: '旧记录', updatedAt: order.createdAt }] }
+    const edited = await db.saveOrder({ ...input, title: '最新记录' }, order.id)
+    backup.orders[0].updatedAt = '2000-01-01T00:00:00.000Z'
+    await db.importBackupSnapshot(backup)
+    expect(await db.importBackupSnapshot(backup)).toEqual(edited)
+  })
+  it('备份单独合法但合并总额溢出时，本地账本不变', async () => {
+    const snapshot = await db.saveOrder(input)
+    const backup = { ...snapshot, orders: [{ ...snapshot.orders[0], id: 'other', amountCents: Number.MAX_SAFE_INTEGER }] }
+    await expect(db.importBackupSnapshot(backup)).rejects.toThrow()
+    expect(await db.loadLedger()).toEqual(snapshot)
+  })
   it('真实种子的基线、远端定制以及登录前账本在退出后均保留', async () => {
     const seed = await db.loadLedger()
     expect([...seed.orderTypes, seed.settings].map(item => item.updatedAt)).toEqual(Array(4).fill('1970-01-01T00:00:00.000Z'))

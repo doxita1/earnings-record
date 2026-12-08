@@ -148,7 +148,7 @@ try {
   accessSync(path.join(windows, 'resources', 'app.asar'))
   accessSync(path.join(next, 'web-pwa', 'sw.js'))
   mkdirSync(path.join(next,'server'))
-  for(const name of ['syncServer.mjs','winner.mjs','index.mjs','Dockerfile','README.md']) copyFileSync(path.join(root,'server',name),path.join(next,'server',name))
+  for(const name of ['syncServer.mjs','winner.mjs','validation.mjs','index.mjs','Dockerfile','README.md']) copyFileSync(path.join(root,'server',name),path.join(next,'server',name))
   writeFileSync(path.join(next,'server','docker-compose.yml'),readFileSync(path.join(root,'docker-compose.yml'),'utf8').replace('build: ./server','build: .').replace('./dist','../web-pwa'))
   writeFileSync(path.join(next,'启动手机同步服务.bat'),'@echo off\r\nif not defined DATA_DIR set "DATA_DIR=%~dp0..\\miku-sync-data"\r\nnode "%~dp0server\\index.mjs"\r\npause\r\n')
   writeFileSync(path.join(next, '启动桌面版.bat'), '@echo off\r\nstart "" "%~dp0windows\\MikuLedger.exe"\r\n')

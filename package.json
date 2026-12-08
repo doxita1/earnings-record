@@ -1,7 +1,7 @@
 {
   "name": "miku-ledger",
   "productName": "MikuLedger",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "本地优先的自由职业接单账本",
   "author": "MikuLedger",

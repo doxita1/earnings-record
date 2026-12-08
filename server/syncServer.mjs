@@ -10,18 +10,7 @@ const stores = ['orderTypes', 'orders', 'settings']
 const now = () => new Date().toISOString()
 const digest = value => createHash('sha256').update(value).digest('hex')
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }) }
-const text = (value, limit) => typeof value === 'string' && value.length <= limit
-const iso = value => text(value, 24) && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
-const integer = value => Number.isSafeInteger(value) && value >= 0
-const id = value => text(value, 128) && /^[\w-]+$/.test(value)
-const fields = { orderTypes: ['name','icon','color','sortOrder'], orders: ['typeId','amountCents','date','title','note','client','status'], settings: ['theme','recentDays'] }
-function valid(store, entity) {
-  if (!entity || !id(entity.id) || !iso(entity.updatedAt) || !iso(entity.createdAt) || !(entity.deletedAt === null || iso(entity.deletedAt))) return false
-  if (Object.keys(entity).some(key => !['id','createdAt','updatedAt','deletedAt',...fields[store]].includes(key))) return false
-  if (store === 'settings') return entity.id === 'preferences' && ['miku-light','miku-dark','minimal'].includes(entity.theme) && integer(entity.recentDays) && entity.recentDays > 0
-  if (store === 'orderTypes') return text(entity.name, 4096) && entity.name.trim() && text(entity.icon,128) && typeof entity.color === 'string' && /^#[\da-f]{6}$/i.test(entity.color) && integer(entity.sortOrder)
-  return id(entity.typeId) && integer(entity.amountCents) && entity.amountCents > 0 && text(entity.date,10) && !entity.date.startsWith('0000') && iso(entity.date+'T00:00:00.000Z') && ['pending','paid'].includes(entity.status) && ['title','note','client'].every(key => text(entity[key], 65536))
-}
+import { text, integer, valid } from './validation.mjs'
 async function body(req) {
   const chunks = []; let size = 0
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) fail(415,'需要 JSON 请求')
@@ -61,7 +50,7 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
         res.setHeader('Content-Type',mime[path.extname(file)] ?? 'application/octet-stream');createReadStream(file).on('error',()=>res.destroy()).pipe(res);return
       }
       res.setHeader('Cache-Control','no-store')
-      if (route === '/api/health' && req.method === 'GET') return send(200,{ok:true,service:'miku-ledger-sync',version:'0.2.0',serverTime:now()})
+      if (route === '/api/health' && req.method === 'GET') return send(200,{ok:true,service:'miku-ledger-sync',version:'0.3.0',serverTime:now()})
       if (['/api/auth/login','/api/auth/register'].includes(route) && req.method === 'POST') {
         const {username,password,displayName,deviceName} = await body(req)
         if (!text(username,32) || !/^[\p{Script=Han}A-Za-z0-9_-]{2,32}$/u.test(username) || !text(password,1024) || password.length<6 || (displayName != null && !text(displayName,128))) fail(400,'用户名、密码或昵称格式不正确')

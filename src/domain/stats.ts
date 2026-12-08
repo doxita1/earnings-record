@@ -37,6 +37,7 @@ export function computeRecentWindowStats(
   const all = { totalCents: 0, orderCount: 0 }
   const byType = new Map<string, Totals>()
   const byDate = new Map<string, DailyPoint>()
+  const counts = new Map<string,{all:number;selected:number}>()
   let paidCents = 0
   let pendingCents = 0
   for (const type of orderTypes) {
@@ -56,6 +57,9 @@ export function computeRecentWindowStats(
     type.orderCount++
     byType.set(order.typeId, type)
 
+    const count=counts.get(order.date) ?? {all:0,selected:0}
+    count.all++; if(selectedTypeId===null || selectedTypeId===order.typeId) count.selected++
+    counts.set(order.date,count)
     const day = byDate.get(order.date) ?? { date: order.date, allTypesTotalCents: 0, selectedTypeTotalCents: 0 }
     day.allTypesTotalCents += order.amountCents
     if (selectedTypeId === null || order.typeId === selectedTypeId) day.selectedTypeTotalCents += order.amountCents
@@ -77,7 +81,7 @@ export function computeRecentWindowStats(
     typeStats, selectedTypeTotalCents: selected.totalCents, selectedTypeOrderCount: selected.orderCount,
     selectedTypeAverageCents: averageCents(selected), selectedTypeSharePercent: share(selected.totalCents),
     activeDays: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
-    getDailyPoint,
+    counts, getDailyPoint,
     get dailySeries(): DailyPoint[] {
       return dailySeries ??= Array.from(datesInRange(range), getDailyPoint)
     },
