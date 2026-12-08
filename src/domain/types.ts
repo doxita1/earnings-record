@@ -1,5 +1,6 @@
 export type OrderStatus = 'paid' | 'pending'
 export type ThemeId = 'miku-light' | 'miku-dark' | 'minimal'
+export type GoalScope = 'recent' | 'month'
 
 export interface LedgerEntity {
   id: string
@@ -28,14 +29,22 @@ export interface OrderRecord extends LedgerEntity {
 export interface AppSettings extends LedgerEntity {
   theme: ThemeId
   recentDays: number
+  goalCents: number
+  goalScope: GoalScope
 }
 
 export type OrderInput = Pick<OrderRecord, 'typeId' | 'amountCents' | 'date' | 'title' | 'note' | 'client' | 'status'>
+export interface OrderTemplate extends LedgerEntity, Omit<OrderInput, 'date'> {
+  name: string
+  sortOrder: number
+}
+export type TemplateInput = Omit<OrderInput, 'date'> & { name: string; sortOrder?: number }
 export type TypeInput = Pick<OrderType, 'name' | 'icon' | 'color'> & Partial<Pick<OrderType, 'sortOrder'>>
-export type SettingsPatch = Partial<Pick<AppSettings, 'theme' | 'recentDays'>>
+export type SettingsPatch = Partial<Pick<AppSettings, 'theme' | 'recentDays' | 'goalCents' | 'goalScope'>>
 
 export interface LedgerSnapshot {
   orderTypes: OrderType[]
   orders: OrderRecord[]
+  templates: OrderTemplate[]
   settings: AppSettings
 }

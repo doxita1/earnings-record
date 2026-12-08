@@ -1,5 +1,5 @@
-import { applyRemoteChanges, emptySync, loadLedger, loadSyncState, saveSyncState, type SyncState } from '../storage/db'
-import type { SyncChanges } from '../domain/syncMerge'
+import { applyRemoteChanges, emptySync, loadLedgerForSync, loadSyncState, saveSyncState, type SyncState } from '../storage/db'
+import type { IncomingChanges, SyncChanges } from '../domain/syncMerge'
 
 export interface Hub {enabled:boolean; running:boolean; port:number|null; localUrl:string; lanUrls:string[]; error:string}
 declare global {interface Window {mikuDesktop?: {getSyncHubInfo():Promise<Hub>;setSyncHubEnabled(enabled:boolean):Promise<Hub>}}}
@@ -27,19 +27,22 @@ export async function logoutAccount(){const state=loadSyncState();saveSyncState(
 let previousToken='', known=new Map<string,string>()
 export async function performSync() {
   const state=loadSyncState();if(!state.token)return
-  const local=await loadLedger()
+  const {snapshot:local, hasGoal}=await loadLedgerForSync()
   if(previousToken!==state.token || !state.lastServerSeq){known=new Map();previousToken=state.token}
   const cache=known
-  const empty = (): SyncChanges => ({ orders: [], orderTypes: [], settings: [] })
+  const empty = (): SyncChanges => ({ orders: [], orderTypes: [], templates: [], settings: [] })
   let changes = empty(), bytes = 0, cursor = state.lastServerSeq
   const encoder = new TextEncoder()
   async function exchange(final: boolean) {
     if(loadSyncState().token!==state.token)return false
-    const result=await request<{serverSeq:number;changes:SyncChanges;serverTime:string}>(state.serverUrl,'sync',{sinceSeq:cursor,changes},state.token)
+    const result=await request<{serverSeq:number;changes:IncomingChanges;serverTime:string}>(state.serverUrl,'sync',{sinceSeq:cursor,changes},state.token)
     if(loadSyncState().token!==state.token)return false
+    if (result.changes.templates === undefined && (hasGoal || local.templates.length)) {
+      throw new Error('请将同步服务升级至 v1.0.0 后同步模板与目标')
+    }
     await applyRemoteChanges(result.changes)
     if(loadSyncState().token!==state.token)return false
-    for(const group of [changes,result.changes]) for(const store of ['orders','orderTypes','settings'] as const) for(const entity of group[store]) cache.set(store+':'+entity.id,JSON.stringify(entity))
+    for(const group of [changes,result.changes]) for(const store of ['orders','orderTypes','templates','settings'] as const) for(const entity of group[store] ?? []) cache.set(store+':'+entity.id,JSON.stringify(entity))
     cursor=result.serverSeq
     saveSyncState({...loadSyncState(),lastServerSeq:cursor,lastSyncedAt:result.serverTime,pendingSince:final?null:state.pendingSince||result.serverTime})
     changes=empty();bytes=0;return true
@@ -55,5 +58,7 @@ export async function performSync() {
     }
     return true
   }
-  if(await collect('orderTypes',local.orderTypes) && await collect('orders',local.orders) && await collect('settings',[local.settings]))await exchange(true)
+  // Do not turn a migrated/default zero into an explicit remote clear.
+  const {goalCents, goalScope, ...legacySettings} = local.settings
+  if(await collect('orderTypes',local.orderTypes) && await collect('orders',local.orders) && await collect('templates',local.templates) && await collect('settings',[hasGoal ? local.settings : legacySettings]))await exchange(true)
 }

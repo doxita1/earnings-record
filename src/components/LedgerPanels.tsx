@@ -1,5 +1,6 @@
-import type { CSSProperties } from 'react'
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CircleDollarSign, Clock3, Headphones, Layers3, ListMusic, Pencil, Plus, ReceiptText, Wallet, Waves } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CircleDollarSign, Clock3, Headphones, Layers3, ListMusic, Pencil, Plus, ReceiptText, Target, Wallet, Waves } from 'lucide-react'
+import { computeGoalProgress, type GoalSettings } from '../domain/goal'
 import { formatCents, formatCentsShort } from '../domain/moneyUtils'
 import type { OrderRecord, OrderType } from '../domain/types'
 import type { computeRecentWindowStats } from '../domain/stats'
@@ -15,22 +16,53 @@ export const percentage = (n: number) => Number(n.toFixed(1)) + '%'
 export function Money({ cents }: { cents: number }) {
   return <span className="money"><span className="currency">¥</span>{formatCents(cents)}</span>
 }
-export function SummaryHero({ stats, onAdd }: { stats: Stats; onAdd: () => void }) {
+interface HeroProps {
+  stats: Stats
+  settings: GoalSettings
+  orders: readonly OrderRecord[]
+  feedbackId: number
+  onGoal: () => void
+  onAdd: () => void
+}
+
+export function SummaryHero({ stats, settings, orders, feedbackId, onGoal, onAdd }: HeroProps) {
+  const goal = useMemo(() => computeGoalProgress(settings, stats, orders), [settings, stats, orders])
+  const reached = goal?.reached ?? false
+  const previous = useRef({ feedbackId, reached })
+  const [pulse, setPulse] = useState(0)
+  useEffect(() => {
+    if (feedbackId !== previous.current.feedbackId || (reached && !previous.current.reached)) {
+      setPulse(count => count + 1)
+    }
+    previous.current = { feedbackId, reached }
+  }, [feedbackId, reached])
+  const scope = settings.goalScope === 'month' ? '本月' : '最近 ' + stats.range.days + ' 天'
   return <section className="summary-hero" aria-label="全部接单收入">
     <div className="hero-upper">
-      <Equalizer/><HeadsetArt/>
+      <Equalizer key={pulse} feedback={pulse > 0}/><HeadsetArt/>
       <div className="hero-main">
         <div className="hero-label"><Wallet size={17}/>最近 {stats.range.days} 天 · 全部接单总收入</div>
         <div className="hero-value"><Money cents={stats.allTypesTotalCents}/></div>
         <button className="hero-add" onClick={onAdd}><Plus size={17} strokeWidth={2.6}/>记一笔</button>
       </div>
     </div>
-    <div className="hero-metrics">
+    <div className={'hero-metrics' + (goal ? '' : ' without-goal')}>
       <div><span><ReceiptText/>总单数</span><strong>{stats.allTypesOrderCount}<small> 单</small></strong></div>
       <div><span><Waves/>日均收入</span><strong><Money cents={stats.allTypesDailyAverageCents}/></strong></div>
       <div><span><i className="dot paid"/>已收款</span><strong><Money cents={stats.paidCents}/></strong></div>
       <div><span><i className="dot pending"/>待结算</span><strong><Money cents={stats.pendingCents}/></strong></div>
+      {!goal && <button className="goal-setup" onClick={onGoal}><Target size={14}/>设定阶段目标</button>}
     </div>
+    {goal && <button className="hero-goal" onClick={onGoal} title="修改阶段目标">
+      <span className="goal-readout">
+        <span className="goal-caption"><Target size={14}/><span>{scope}目标 <b>¥{formatCentsShort(settings.goalCents)}</b><span className="goal-percent"> · 已完成 {goal.percent}%</span></span></span>
+        {goal.reached ? <span className="goal-reached">目标已达成 <b>♪</b></span> : <span className="goal-remaining">还差 ¥{formatCents(goal.remainingCents)}</span>}
+      </span>
+      <span className="goal-track" role="progressbar" aria-label={scope + '目标进度'} aria-valuemin={0}
+        aria-valuemax={100} aria-valuenow={Math.min(100, goal.percent)} aria-valuetext={'已完成 ' + goal.percent + '%'}>
+        <i style={{ width: Math.min(100, goal.percent) + '%' }}/>
+      </span>
+    </button>}
   </section>
 }
 

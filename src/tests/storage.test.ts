@@ -22,6 +22,41 @@ afterEach(() => vi.unstubAllGlobals())
 const input: OrderInput = { typeId: 'type-ppt', date: '2024-02-29', amountCents: 1999, title: '封面', client: '', note: '', status: 'paid' }
 
 describe('本地降级存储', () => {
+  it('重放旧版 localStorage 日志，原账目、偏好与模板原子写入均可持久化', async () => {
+    const seed = await db.loadLedger()
+    const { templates, ...old } = seed
+    const { goalScope, goalCents, ...settings } = old.settings
+    const key = 'miku-ledger.local.v1'
+    localStorage.setItem(key, JSON.stringify({ ...old, settings }))
+    localStorage.setItem(key + '.change.0000000000000001.test', JSON.stringify({
+      orders: [], orderTypes: [], settings: [{id: settings.id, values: {theme:'miku-dark'}}],
+    }))
+    expect(await db.loadLedger()).toEqual({...seed, settings: {...seed.settings, theme:'miku-dark'}})
+    const saved = await db.saveOrder(input, undefined, '')
+    const template = saved.templates[0]
+    expect(template).toMatchObject({ name: input.title, amountCents: input.amountCents, sortOrder: 0 })
+    expect(template).not.toHaveProperty('date')
+    const edited = await db.saveTemplate({...template, name:'精修', client:'工作室', status:'pending'},template.id)
+    expect(edited.templates).toHaveLength(1)
+    expect(edited.templates[0]).toMatchObject({createdAt:template.createdAt, name:'精修', status:'pending'})
+    expect((await db.deleteTemplate(template.id)).templates[0].deletedAt).toBeTruthy()
+    await expect(db.saveTemplate(template, template.id)).rejects.toThrow()
+    const restored = await db.restoreTemplate(template.id)
+    expect(restored.templates[0]).toMatchObject({deletedAt:null, client:'工作室'})
+    await expect(db.saveOrder(input, undefined, 'a'.repeat(65))).rejects.toThrow()
+    expect(await db.loadLedger()).toEqual(restored)
+  })
+  it('合并旧备份保留已有模板与阶段目标，同时恢复更新的偏好和记录', async () => {
+    await db.saveOrder(input, undefined, '报价')
+    const current = await db.saveSettings({goalScope:'month', goalCents:500000})
+    const old = { schemaVersion:1, exportedAt:current.settings.updatedAt, orderTypes:current.orderTypes, orders:[{...current.orders[0],id:'from-backup'}],
+      settings:{id:'preferences', createdAt:current.settings.createdAt, updatedAt:'2099-01-01T00:00:00.000Z', deletedAt:null, theme:'minimal', recentDays:10} }
+    const merged = await db.importBackupSnapshot(JSON.stringify(old))
+    expect(merged.templates).toEqual(current.templates)
+    expect(merged.orders).toHaveLength(2)
+    expect(merged.settings).toMatchObject({...old.settings, goalCents:500000, goalScope:'month'})
+    expect(await db.importBackupSnapshot(JSON.stringify(old))).toEqual(merged)
+  })
   it('导入旧备份不覆盖较新记录，重复导入不增加单数', async () => {
     const snapshot = await db.saveOrder(input)
     const order = snapshot.orders[0]

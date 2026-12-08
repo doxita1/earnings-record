@@ -1,157 +1,196 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
-import { Check, ChevronDown, PenLine, SlidersHorizontal } from 'lucide-react'
+﻿import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Bookmark, Check, Pencil, PenLine, Trash2 } from 'lucide-react'
 import { getTodayDateString, shiftDateString } from '../domain/dateUtils'
-import { addCents, formatCentsShort, parseYuanToCents } from '../domain/moneyUtils'
-import type { OrderInput, OrderRecord, OrderStatus, OrderType } from '../domain/types'
+import { formatCentsShort, parseYuanToCents } from '../domain/moneyUtils'
+import type { OrderInput, OrderRecord, OrderTemplate, OrderType, TemplateInput } from '../domain/types'
 import { Modal, useModalAction } from './Modal'
-import { TypeIcon } from './TypeIcon'
+import { entryDraft, OrderFields, type EntryDraft } from './OrderFields'
 
 interface OrderModalProps {
   orderTypes: readonly OrderType[]
+  templates: readonly OrderTemplate[]
+  orders: readonly OrderRecord[]
   initialTypeId?: string
   initialDate?: string
   order?: OrderRecord
-  onSave: (input: OrderInput) => void | Promise<void>
+  onSave: (input: OrderInput, templateName?: string) => void | Promise<void>
+  onSaveTemplate: (input: TemplateInput, id: string) => void | Promise<void>
+  onDeleteTemplate: (id: string) => void | Promise<void>
   onClose: () => void
 }
 
-const quickAmounts = [50, 100, 200, 500]
-const quickDates = ['今天', '昨天', '前天']
-
-function amountText(cents: number) {
-  return formatCentsShort(cents).replaceAll(',', '')
+function frequentClients(orders: readonly OrderRecord[]): string[] {
+  const clients = new Map<string, { count: number; latest: string }>()
+  for (const order of orders) {
+    const name = order.client.trim()
+    if (order.deletedAt || !name) continue
+    const rank = clients.get(name) ?? { count: 0, latest: '' }
+    rank.count++
+    const lastOrder = order.date + '/' + order.createdAt
+    if (lastOrder > rank.latest) rank.latest = lastOrder
+    clients.set(name, rank)
+  }
+  return [...clients].sort(([a, left], [b, right]) =>
+    right.count - left.count || right.latest.localeCompare(left.latest) || a.localeCompare(b, 'zh-CN')
+  ).slice(0, 5).map(([name]) => name)
 }
 
-export function OrderModal({ orderTypes, initialTypeId, initialDate, order, onSave, onClose }: OrderModalProps) {
-  const choices = orderTypes.filter((item) => item.deletedAt === null || item.id === order?.typeId)
-  const today = getTodayDateString()
-  const [amount, setAmount] = useState(order ? amountText(order.amountCents) : '')
-  const [typeId, setTypeId] = useState(order?.typeId ?? choices.find((t) => t.id === initialTypeId)?.id ?? choices[0]?.id ?? '')
-  const [date, setDate] = useState(order?.date ?? initialDate ?? today)
-  const [title, setTitle] = useState(order?.title ?? '')
-  const [note, setNote] = useState(order?.note ?? '')
-  const [client, setClient] = useState(order?.client ?? '')
-  const [status, setStatus] = useState<OrderStatus>(order?.status ?? 'paid')
+export function OrderModal({ orderTypes, templates, orders, initialTypeId, initialDate, order,
+  onSaveTemplate, onDeleteTemplate, onSave, onClose }: OrderModalProps) {
+  const [view, setView] = useState<'order' | 'manage' | 'edit'>('order')
+  const types = orderTypes.filter(type => !type.deletedAt || (view === 'order' && type.id === order?.typeId))
+  const [draft, setDraft] = useState(() => entryDraft(order, types.find(type => type.id === initialTypeId)?.id ?? types[0]?.id))
+  const [date, setDate] = useState(order?.date ?? initialDate ?? getTodayDateString())
   const [expanded, setExpanded] = useState(false)
-  const amountInput = useRef<HTMLInputElement>(null)
-  const extraId = useId()
+  const [saveAsTemplate, setSaveAsTemplate] = useState(false)
+  const [name, setName] = useState<string | undefined>()
+  const [applied, setApplied] = useState('')
+  const [editing, setEditing] = useState<{ template: OrderTemplate; draft: EntryDraft; name: string }>()
+  const [confirmDelete, setConfirmDelete] = useState('')
+  const clients = useMemo(() => frequentClients(orders), [orders])
+  const visible = templates.filter(template => !template.deletedAt)
   const { busy, error, setError, run } = useModalAction()
+  const amountInput = useRef<HTMLInputElement>(null)
+  const editNameInput = useRef<HTMLInputElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const templateNameLimit = 64
+  const fallbackName = (draft.title.trim() || types.find(type => type.id === draft.typeId)?.name || '').slice(0, templateNameLimit)
 
-  function addAmount(yuan: number) {
-    try {
-      const currentCents = amount.trim() ? parseYuanToCents(amount) : 0
-      setAmount(amountText(addCents(currentCents, yuan * 100)))
-      setError('')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '请输入有效金额')
-      amountInput.current?.focus()
+  useLayoutEffect(() => {
+    scroll.current?.scrollTo(0, 0)
+    const focus = view === 'edit' ? editNameInput.current : view === 'order' ? amountInput.current :
+      scroll.current?.querySelector<HTMLButtonElement>('button') ?? scroll.current
+    focus?.focus({ preventScroll: true })
+  }, [view])
+
+  function show(next: typeof view) {
+    setView(next)
+    setError('')
+    setConfirmDelete('')
+  }
+
+  function update(fields: Partial<EntryDraft>) {
+    if (view === 'edit' && editing) setEditing({ ...editing, draft: { ...editing.draft, ...fields } })
+    else {
+      setApplied('')
+      setDraft({ ...draft, ...fields })
     }
+  }
+
+  function useTemplate(template: OrderTemplate) {
+    setDraft(entryDraft(template))
+    setApplied(template.id)
+    setError('')
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void run(async () => {
+      const current = view === 'edit' && editing ? editing.draft : draft
       let amountCents: number
       try {
-        amountCents = parseYuanToCents(amount)
+        amountCents = parseYuanToCents(current.amount)
         if (amountCents <= 0) throw new Error('接单金额必须大于零')
       } catch (cause) {
         amountInput.current?.focus()
         throw cause
       }
-      if (!choices.some((t) => t.id === typeId)) throw new Error('请先创建并选择接单类型')
-      if (!date) throw new Error('请选择接单日期')
-      await onSave({ amountCents, typeId, date: shiftDateString(date, 0), title: title.trim(),
-        note: note.trim(), client: client.trim(), status })
+      if (!types.some(type => type.id === current.typeId)) throw new Error('请选择有效的接单类型')
+      const values = { typeId: current.typeId, amountCents, title: current.title.trim(),
+        note: current.note.trim(), client: current.client.trim(), status: current.status }
+      if (view === 'edit' && editing) {
+        if (!editing.name.trim()) {
+          editNameInput.current?.focus()
+          throw new Error('请输入模板名称')
+        }
+        await onSaveTemplate({ ...values, name: editing.name.trim() }, editing.template.id)
+        show('manage')
+      } else {
+        if (!date) throw new Error('请选择接单日期')
+        await onSave({ ...values, date: shiftDateString(date, 0) }, !order && saveAsTemplate ? name?.trim() || fallbackName : undefined)
+      }
     })
   }
 
-  return (
-    <Modal title={order ? '编辑接单记录' : '记一笔'} mark={<PenLine size={20} />} busy={busy} onClose={onClose}>
-      <form className="lm-form" onSubmit={submit} noValidate>
-        <div className="lm-scroll">
-          <fieldset className="lm-fields" disabled={busy}>
-            <div className="lm-amount-panel">
-              <label>
-                <span className="lm-label">接单金额</span>
-                <span className="lm-amount-row">
-                  <span aria-hidden="true">¥</span>
-                  <input ref={amountInput} data-initial-focus type="text" inputMode="decimal" name="amount"
-                    autoComplete="off" value={amount} placeholder="0.00" aria-label="接单金额（元）"
-                    onChange={(e) => { setAmount(e.target.value); setError('') }} />
-                </span>
-              </label>
-              <div className="lm-additions" aria-label="快捷加额">
-                {quickAmounts.map((v) => <button type="button" key={v} onClick={() => addAmount(v)}>+{v}</button>)}
-              </div>
+  const editingTemplate = view === 'edit' ? editing : undefined
+  const heading = view === 'manage' ? '管理模板' : editingTemplate ? '编辑模板' : order ? '编辑接单记录' : '记一笔'
+
+  return <Modal title={heading} mark={view === 'order' ? <PenLine size={20} /> : <Bookmark size={20} />}
+    busy={busy} onClose={onClose}>
+    {view === 'manage' ? <>
+      <div className="lm-scroll lm-template-list" ref={scroll} tabIndex={-1}>
+        {visible.length === 0 && <p className="lm-hint">暂无常用模板</p>}
+        {visible.map(template => {
+          const type = orderTypes.find(item => item.id === template.typeId)
+          return <div className="lm-template-item" key={template.id}>
+            <div className="lm-template-info">
+              <strong>{template.name}</strong>
+              <small>{type && !type.deletedAt ? type.name : '类型已删除，请重新选择'} · ¥{formatCentsShort(template.amountCents)}</small>
             </div>
-            <fieldset className="lm-group">
-              <legend>接单类型</legend>
-              <div className="lm-options">
-                {choices.map((t) => (
-                  <button className="lm-chip" type="button" key={t.id} aria-pressed={typeId === t.id}
-                    onClick={() => setTypeId(t.id)}>
-                    <TypeIcon icon={t.icon} size={16} />
-                    {t.name}{t.deletedAt !== null && '（已删除）'}
-                  </button>
-                ))}
-                {!choices.length && <p className="lm-hint">请先在首页新建接单类型。</p>}
-              </div>
-            </fieldset>
-            <fieldset className="lm-group">
-              <legend>接单日期</legend>
-              <div className="lm-date-row">
-                <div className="lm-segments">
-                  {quickDates.map((name, i) => {
-                    const value = shiftDateString(today, -i)
-                    return <button type="button" key={name} aria-pressed={date === value} onClick={() => setDate(value)}>{name}</button>
-                  })}
-                </div>
-                <input className="lm-input lm-date" type="date" aria-label="具体日期" name="date"
-                  value={date} min="0001-01-01" max="9999-12-31" onChange={(e) => setDate(e.target.value)} />
-              </div>
-            </fieldset>
-            <div className="lm-extra">
-              <button type="button" className="lm-disclosure" aria-expanded={expanded} aria-controls={extraId}
-                onClick={() => setExpanded(!expanded)}>
-                <SlidersHorizontal size={16} aria-hidden="true" /> 更多信息
-                <span>{status === 'paid' ? '已收款' : '待结算'}</span>
-                <ChevronDown size={16} aria-hidden="true" />
+            {confirmDelete === template.id ? <div className="lm-delete-confirm">
+              <button type="button" disabled={busy} onClick={() => setConfirmDelete('')}>保留</button>
+              <button type="button" disabled={busy} className="lm-confirm-delete" onClick={() => void run(async () => {
+                await onDeleteTemplate(template.id)
+                setConfirmDelete('')
+              })}>确认删除</button>
+            </div> : <>
+              <button type="button" className="lm-template-icon" aria-label={'编辑模板 ' + template.name} disabled={busy}
+                onClick={() => { setEditing({ template, draft: entryDraft(template), name: template.name }); show('edit') }}>
+                <Pencil size={16} aria-hidden="true" />
               </button>
-              <div id={extraId} hidden={!expanded} className="lm-extra-fields">
-                <label className="lm-field"><span>简短标题</span>
-                  <input className="lm-input" name="title" value={title} placeholder="例如：品牌发布会提案"
-                    onChange={(e) => setTitle(e.target.value)} />
-                </label>
-                <label className="lm-field"><span>客户名称</span>
-                  <input className="lm-input" name="client" value={client} placeholder="选填"
-                    onChange={(e) => setClient(e.target.value)} />
-                </label>
-                <label className="lm-field"><span>备注</span>
-                  <textarea className="lm-input" name="note" rows={2} value={note} placeholder="选填"
-                    onChange={(e) => setNote(e.target.value)} />
-                </label>
-                <fieldset className="lm-group">
-                  <legend>收款状态</legend>
-                  <div className="lm-segments lm-payment">
-                    <button type="button" aria-pressed={status === 'paid'} onClick={() => setStatus('paid')}>已收款</button>
-                    <button type="button" aria-pressed={status === 'pending'} onClick={() => setStatus('pending')}>待结算</button>
-                  </div>
-                </fieldset>
-              </div>
-            </div>
-          </fieldset>
-        </div>
-        <div className="lm-footer">
-          {error && <p className="lm-error" role="alert">{error}</p>}
-          <div className="lm-actions">
-            <button type="button" className="lm-secondary" disabled={busy} onClick={onClose}>取消</button>
-            <button type="submit" className="lm-primary" disabled={busy || !choices.length}>
-              <Check size={17} aria-hidden="true" />{busy ? '正在保存…' : order ? '保存修改' : '保存记录'}
-            </button>
+              <button type="button" className="lm-template-icon" aria-label={'删除模板 ' + template.name} disabled={busy}
+                onClick={() => setConfirmDelete(template.id)}><Trash2 size={16} aria-hidden="true" /></button>
+            </>}
           </div>
+        })}
+      </div>
+      <div className="lm-footer">
+        {error && <p className="lm-error" role="alert">{error}</p>}
+        <div className="lm-actions"><button type="button" className="lm-primary" disabled={busy}
+          onClick={() => show('order')}>返回记账</button></div>
+      </div>
+    </> : <form className="lm-form" onSubmit={submit} noValidate>
+      <div className="lm-scroll" ref={scroll}>
+        <fieldset className="lm-fields" disabled={busy}>
+          {view === 'order' && visible.length > 0 && <section className="lm-template-strip" aria-label="常用模板">
+            <div className="lm-template-heading"><span className="lm-label"><Bookmark size={14} />常用模板</span>
+              <button type="button" onClick={() => show('manage')}>管理模板</button></div>
+            <div className="lm-template-chips">
+              {visible.map(template => {
+                const available = types.some(type => !type.deletedAt && type.id === template.typeId)
+                return <button key={template.id} type="button" aria-pressed={applied === template.id} disabled={!available}
+                  title={available ? template.name : '请在管理模板中重新选择接单类型'} onClick={() => useTemplate(template)}>
+                  <span>{template.name}</span><small> · ¥{formatCentsShort(template.amountCents)}</small>
+                </button>
+              })}
+            </div>
+          </section>}
+          {editingTemplate && <label className="lm-field"><span>模板名称</span>
+            <input className="lm-input" ref={editNameInput} name="templateName" value={editingTemplate.name} maxLength={templateNameLimit}
+              onChange={event => setEditing({ ...editingTemplate, name: event.target.value })} /></label>}
+          <OrderFields draft={editingTemplate?.draft ?? draft} types={types} clients={clients} update={update}
+            setError={setError} amountInput={amountInput} date={date} onDate={editingTemplate ? undefined : setDate}
+            expanded={Boolean(editingTemplate) || expanded} onExpand={editingTemplate ? undefined : () => setExpanded(!expanded)} />
+        </fieldset>
+      </div>
+      <div className="lm-footer">
+        {error && <p className="lm-error" role="alert">{error}</p>}
+        {view === 'order' && !order && saveAsTemplate && <label className="lm-field lm-template-name"><span>模板名称</span>
+          <input className="lm-input" name="templateName" value={name ?? fallbackName} maxLength={templateNameLimit}
+            placeholder={fallbackName} disabled={busy} onChange={event => setName(event.target.value)} /></label>}
+        <div className="lm-actions lm-order-actions">
+          {view === 'order' && !order && <label className="lm-save-template">
+            <input type="checkbox" checked={saveAsTemplate} disabled={busy} onChange={event => setSaveAsTemplate(event.target.checked)} />
+            <span aria-hidden="true"><Check size={12} strokeWidth={3} /></span>
+            存为常用模板
+          </label>}
+          <button type="button" className="lm-secondary" disabled={busy}
+            onClick={editingTemplate ? () => show('manage') : onClose}>取消</button>
+          <button type="submit" className="lm-primary" disabled={busy || !types.length}>
+            <Check size={17} aria-hidden="true" />{busy ? '正在保存…' : editingTemplate ? '保存模板' : order ? '保存修改' : '保存记录'}
+          </button>
         </div>
-      </form>
-    </Modal>
-  )
+      </div>
+    </form>}
+  </Modal>
 }

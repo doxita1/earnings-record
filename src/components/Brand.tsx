@@ -6,8 +6,9 @@ export function Brand() {
       <rect x="1" y="1" width="44" height="44" rx="13" fill="#153e40" />
       <path d="M10 25v-3a13 13 0 0 1 26 0v3" fill="none" stroke="#67e0ce" strokeWidth="3.4" strokeLinecap="round"/>
       <path d="M9 24h5v10h-3a3 3 0 0 1-3-3v-6zM32 24h5v7a3 3 0 0 1-3 3h-2z" fill="#90f0dc"/>
-      <path d="M32 30h5" stroke="#ed69a3" strokeWidth="2.3"/>
-      <text x="23" y="29" textAnchor="middle" fill="white" fontSize="13" fontWeight="800" fontFamily="Arial,sans-serif">01</text>
+      <path className="headset-trim" d="M31.8 27.5h5.4M9 27.5h3.7" strokeWidth="1.6"/>
+      <path className="headset-trim" d="M31.8 30h5.4" strokeWidth=".9"/>
+      <text className="headset-number" x="23" y="29" textAnchor="middle" fill="white" fontSize="13" fontWeight="800" fontFamily="Arial,sans-serif">01</text>
     </svg>
     <span><strong>Miku<span>Ledger</span></strong><small>接单账本</small></span>
   </div>
@@ -39,15 +40,17 @@ export function HeadsetArt() {
       <g transform="rotate(6 50 119)">
         <rect x="32" y="88" width="27" height="65" rx="12" fill={paint('shell')} stroke="#b3edda"/>
         <rect x="46" y="91" width="21" height="63" rx="9" fill={paint('pad')} stroke="#254f51" strokeWidth="2"/>
-        <path d="M34 105v24" stroke="#e57ca4" strokeWidth="3.5" strokeLinecap="round"/>
+        <path className="headset-trim" d="M34 104v22l3 4" strokeWidth="2.4"/>
+        <path className="headset-trim" d="M37.5 106v15" strokeWidth="1"/>
       </g>
       <g transform="rotate(6 170 128)">
         <rect x="142" y="95" width="39" height="74" rx="16" fill={paint('pad')} stroke="#214a4c" strokeWidth="2"/>
         <rect x="148" y="98" width="34" height="68" rx="14" fill={paint('mesh')}/>
         <path d="M162 94q4-9 15-9h8q13 0 15 15l1 43q-1 17-14 20l-10 1q-13 0-15-13z" fill={paint('shell')} stroke="#a3e8d7" strokeWidth="1.8"/>
         <path d="M179 90h6q9 0 10 10l1 43q0 12-9 14l-6 1q-8 0-9-10l-1-45q0-12 8-13z" fill={paint('tint')} stroke="#5bad9e" strokeWidth="1.8"/>
-        <path d="M177 100l13-1" stroke="#eb7da8" strokeWidth="3.7" strokeLinecap="round"/>
-        <text x="184" y="134" textAnchor="middle" fill="#bcf9e6" fontFamily="Arial,sans-serif" fontSize="15" fontWeight="700">01</text>
+        <path className="headset-trim" d="M176 103l3-4h10l3 3v5" strokeWidth="2.2"/>
+        <path className="headset-trim" d="M178 105h8m2 0h2m3 35v8l-3 4" strokeWidth="1.1"/>
+        <text className="headset-number" x="184" y="134" textAnchor="middle" fill="#d5fff3" fontFamily="Arial,sans-serif" fontSize="15" fontWeight="700">01</text>
         <path d="M179 144h10m-8 3h6" stroke="#67b7ab" strokeWidth="1.2"/>
         <circle cx="169" cy="104" r="2.4" fill="#e1ffee"/><path d="M168 113v24" stroke="#3e9a92" strokeWidth="2"/>
       </g>
@@ -56,8 +59,8 @@ export function HeadsetArt() {
   </svg>
 }
 
-export function Equalizer() {
-  return <svg className="equalizer" viewBox="0 0 560 82" preserveAspectRatio="none" aria-hidden="true">
+export function Equalizer({ feedback = false }: { feedback?: boolean }) {
+  return <svg className={'equalizer' + (feedback ? ' feedback' : '')} viewBox="0 0 560 82" preserveAspectRatio="none" aria-hidden="true">
     {Array.from({length: 112}, (_, i) => {
       const envelope = .28 + .72 * Math.abs(Math.sin(i * .046 - 1.4))
       const height = 4 + envelope * (15 + 50 * Math.abs(Math.sin(i * .21) * Math.cos(i * .077)))

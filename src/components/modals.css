@@ -120,3 +120,47 @@ textarea.lm-input { resize: vertical; }
   .ledger-modal[open] { animation: lm-enter .15s ease-out; }
   @keyframes lm-enter { from { opacity: .3; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 }
+
+.lm-template-strip { min-width: 0; }
+.lm-template-heading, .lm-template-heading .lm-label, .lm-template-chips, .lm-client-chips,
+.lm-template-item, .lm-delete-confirm, .lm-save-template { display: flex; align-items: center; }
+.lm-template-heading { justify-content: space-between; margin-top: -10px; }
+.lm-template-heading .lm-label { gap: 7px; }
+.lm-template-heading svg { color: var(--lm-action); }
+.lm-template-heading button { color: var(--muted); font-size: 12px; padding-inline: 6px; }
+.lm-template-heading button:hover { color: var(--lm-action); }
+.lm-template-chips { gap: 7px; overflow-x: auto; overscroll-behavior-inline: contain; padding: 3px; margin: -3px; scrollbar-width: thin; }
+.lm-template-chips button, .lm-client-chips button {
+  max-width: 100%; min-width: 44px; border: 1px solid var(--border); border-radius: 999px;
+  padding-inline: 13px; background: var(--surface-soft); color: var(--text); font-size: 13px;
+}
+.lm-template-chips button { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+.lm-template-chips button > span, .lm-client-chips button { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lm-template-chips small { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lm-template-chips button[aria-pressed="true"], .lm-client-chips button[aria-pressed="true"] {
+  color: var(--lm-action); border-color: var(--lm-action); background: var(--accent-soft);
+}
+.lm-template-chips button[aria-pressed="true"] small { color: inherit; }
+.lm-client-chips { gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.lm-client-chips button { padding-inline: 10px; font-size: 12px; }
+.lm-save-template { position: relative; gap: 6px; min-height: 44px; margin-inline-end: auto; color: var(--muted); font-size: 13px; cursor: pointer; }
+.lm-save-template input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.lm-save-template > span { display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--muted); border-radius: 4px; }
+.lm-save-template svg { visibility: hidden; }
+.lm-save-template input:checked + span { background: var(--lm-action); border-color: var(--lm-action); color: var(--surface); }
+.lm-save-template input:checked + span svg { visibility: visible; }
+.lm-save-template input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lm-template-name { margin-bottom: 12px; }
+.lm-template-item { gap: 4px; padding-block: 10px; }
+.lm-template-item + .lm-template-item { border-top: 1px solid var(--border); }
+.lm-template-info { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.lm-template-info small { color: var(--muted); }
+.lm-template-icon { display: grid; place-items: center; flex: 0 0 44px; border-radius: 9px; color: var(--muted); }
+.lm-template-icon:hover { background: var(--surface-soft); color: var(--text); }
+.lm-delete-confirm button { min-width: 44px; padding-inline: 6px; }
+.lm-confirm-delete { color: var(--danger); }
+.lm-order-actions { flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .lm-order-actions { gap: 6px; }
+  .lm-order-actions button { padding-inline: 12px; }
+}

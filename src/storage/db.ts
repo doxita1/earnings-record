@@ -1,12 +1,15 @@
 import { getRecentDaysRange, getTodayDateString, shiftDateString } from '../domain/dateUtils'
 import { addCents } from '../domain/moneyUtils'
-import { mergeLedgerSnapshots, type SyncChanges } from '../domain/syncMerge'
-import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderInput, OrderRecord, OrderStatus, OrderType, SettingsPatch, TypeInput } from '../domain/types'
+import { readBackup } from '../domain/exportImport'
+import { mergeLedgerSnapshots, type IncomingChanges } from '../domain/syncMerge'
+import { valid, withGoal } from '../../server/validation.mjs'
+import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderInput, OrderRecord, OrderStatus, OrderTemplate, OrderType, SettingsPatch, TemplateInput, TypeInput } from '../domain/types'
 
 const databaseName = 'miku-ledger'
 const fallbackKey = 'miku-ledger.local.v1'
 const settingsId = 'preferences'
-const storeNames = ['orderTypes', 'orders', 'settings'] as const
+const goalMarkerId = 'goal-initialized'
+const storeNames = ['orderTypes', 'orders', 'templates', 'settings'] as const
 
 function timestamps(id: string, previous?: LedgerEntity): LedgerEntity {
   const now = previous ? Math.max(Date.now(), Date.parse(previous.updatedAt) + 1) : Date.now()
@@ -29,7 +32,8 @@ function initialLedger(): LedgerSnapshot {
   return {
     orderTypes: defaults.map((type, sortOrder) => ({ ...seed(type.id), ...type, sortOrder })),
     orders: [],
-    settings: { ...seed(settingsId), theme: 'miku-light', recentDays: 30 },
+    templates: [],
+    settings: { ...seed(settingsId), theme: 'miku-light', recentDays: 30, goalCents: 0, goalScope: 'recent' },
   }
 }
 
@@ -45,25 +49,36 @@ function openDatabase(): Promise<IDBDatabase | null> {
   try { if (fallback && fallback.getItem(fallbackKey) !== null) return Promise.resolve(null) } catch { /* IDB may still be available. */ }
   return new Promise((resolve, reject) => {
     let request: IDBOpenDBRequest
+    let upgrading = false, blocked = false
     try {
       if (!globalThis.indexedDB) { resolve(null); return }
-      request = globalThis.indexedDB.open(databaseName, 1)
+      request = globalThis.indexedDB.open(databaseName, 2)
     } catch { resolve(null); return }
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = event => {
+      upgrading = true
       const db = request.result
-      const initial = initialLedger()
-      const types = db.createObjectStore('orderTypes', { keyPath: 'id' })
-      initial.orderTypes.forEach(type => types.add(type))
-      db.createObjectStore('orders', { keyPath: 'id' })
-      db.createObjectStore('settings', { keyPath: 'id' }).add(initial.settings)
+      if (event.oldVersion === 0) {
+        const initial = initialLedger()
+        const types = db.createObjectStore('orderTypes', { keyPath: 'id' })
+        initial.orderTypes.forEach(type => types.add(type))
+        db.createObjectStore('orders', { keyPath: 'id' })
+        db.createObjectStore('settings', { keyPath: 'id' }).add(initial.settings)
+      } else {
+        const store = request.transaction!.objectStore('settings')
+        const settings = store.get(settingsId)
+        settings.onsuccess = () => { if (settings.result) store.put(withGoal(settings.result)) }
+      }
+      db.createObjectStore('templates', { keyPath: 'id' })
     }
     request.onerror = () => {
       if (request.error?.name === 'VersionError') reject(new Error('本地账本来自更新版本，请更新应用后打开'))
+      else if (upgrading) reject(new Error('本地账本升级未完成，请重新打开'))
       else resolve(null)
     }
-    request.onblocked = () => reject(new Error('请先关闭其他账本窗口，再重新打开'))
+    request.onblocked = () => { blocked = true; reject(new Error('请先关闭其他账本窗口，再重新打开')) }
     request.onsuccess = () => {
       const db = request.result
+      if (blocked) { db.close(); return }
       db.onversionchange = () => { db.close(); backend = undefined }
       db.onclose = () => { backend = undefined }
       resolve(db)
@@ -81,9 +96,12 @@ function readRequest<T>(request: IDBRequest<T>): Promise<T> {
 interface Changes {
   orderTypes?: OrderType[]
   orders?: OrderRecord[]
+  templates?: OrderTemplate[]
   settings?: AppSettings
+  hasGoal?: boolean
 }
-type Mutation = (ledger: LedgerSnapshot) => Changes
+type Mutation = (ledger: LedgerSnapshot, hasGoal: boolean) => Changes
+interface LocalState { snapshot: LedgerSnapshot; hasGoal: boolean }
 
 function mergeRecords<T extends LedgerEntity>(current: T[], updates?: T[]): T[] {
   if (!updates?.length) return current
@@ -93,14 +111,16 @@ function mergeRecords<T extends LedgerEntity>(current: T[], updates?: T[]): T[] 
 }
 
 function ensureSorted(ledger: LedgerSnapshot): LedgerSnapshot {
-  ledger.orderTypes.sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+  for (const records of [ledger.orderTypes, ledger.templates]) {
+    records.sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+  }
   return ledger
 }
 
 // A localStorage write is atomic only for one key. Store each mutation under a unique
 // key so a second tab with a stale read cannot replace unrelated changes.
 type FieldPatch = { id: string; values: Record<string, unknown> }
-type LocalChange = { orderTypes: FieldPatch[]; orders: FieldPatch[]; settings: FieldPatch[] }
+type LocalChange = { orderTypes: FieldPatch[]; orders: FieldPatch[]; templates?: FieldPatch[]; settings: FieldPatch[]; hasGoal?: boolean }
 const changePrefix = fallbackKey + '.change.'
 
 function changedFields<T extends LedgerEntity>(current: T[], updates: T[] = []): FieldPatch[] {
@@ -119,7 +139,7 @@ function applyChange(ledger: LedgerSnapshot, change: LocalChange) {
   for (const group of storeNames) {
     const records: LedgerEntity[] = group === 'settings' ? [ledger.settings] : ledger[group]
     const byId = new Map(records.map(item => [item.id, item]))
-    for (const patch of change[group]) {
+    for (const patch of change[group] ?? []) {
       const record = byId.get(patch.id)
       if (record) Object.assign(record, patch.values)
       else {
@@ -134,21 +154,24 @@ function applyChange(ledger: LedgerSnapshot, change: LocalChange) {
 }
 
 function supersedes(newer: LocalChange, older: LocalChange): boolean {
-  return storeNames.every(group => older[group].every(prior => {
-    const next = newer[group].find(patch => patch.id === prior.id)
+  if (older.hasGoal && !newer.hasGoal) return false
+  return storeNames.every(group => (older[group] ?? []).every(prior => {
+    const next = newer[group]?.find(patch => patch.id === prior.id)
     return next && Object.keys(prior.values).every(key => Object.hasOwn(next.values, key))
   }))
 }
 
-async function accessFallback(change?: Mutation): Promise<LedgerSnapshot> {
+async function accessFallback(change?: Mutation): Promise<LocalState> {
   const storage = localStore()
   if (!storage) throw new Error('浏览器无法保存本地账本，请开启网站存储权限')
   const execute = () => {
     const raw = storage.getItem(fallbackKey)
     const ledger: LedgerSnapshot = raw === null ? initialLedger() : JSON.parse(raw)
-    if (!Array.isArray(ledger.orderTypes) || !Array.isArray(ledger.orders) || !ledger.settings) {
+    if (ledger.templates === undefined) ledger.templates = []
+    if (!Array.isArray(ledger.orderTypes) || !Array.isArray(ledger.orders) || !Array.isArray(ledger.templates) || !ledger.settings) {
       throw new Error('本地账本格式异常，无法读取')
     }
+    ledger.settings = withGoal(ledger.settings)
     if (raw === null) storage.setItem(fallbackKey, JSON.stringify(ledger))
     const keys: string[] = []
     for (let i = 0; i < storage.length; i++) {
@@ -157,37 +180,42 @@ async function accessFallback(change?: Mutation): Promise<LedgerSnapshot> {
     }
     keys.sort()
     const commits = new Map<string, LocalChange>()
+    let hasGoal = false
     for (const key of keys) {
       const value = storage.getItem(key)
       if (value !== null) {
         const commit: LocalChange = JSON.parse(value)
+        if (commit.hasGoal) hasGoal = true
         commits.set(key, commit)
         applyChange(ledger, commit)
       }
     }
     if (change) {
-      const updates = change(ledger)
+      const updates = change(ledger, hasGoal)
       const commit = {
         orderTypes: changedFields(ledger.orderTypes, updates.orderTypes),
         orders: changedFields(ledger.orders, updates.orders),
+        templates: changedFields(ledger.templates, updates.templates),
         settings: changedFields([ledger.settings], updates.settings ? [updates.settings] : []),
+        hasGoal: updates.hasGoal || undefined,
       }
-      if (storeNames.some(group => commit[group].length > 0)) {
+      if ((commit.hasGoal && !hasGoal) || storeNames.some(group => commit[group].length > 0)) {
         const previous = keys.at(-1)?.slice(changePrefix.length, changePrefix.length + 16)
         const sequence = String(Math.max(Date.now(), Number(previous ?? 0) + 1)).padStart(16, '0')
         storage.setItem(changePrefix + sequence + '.' + newId(), JSON.stringify(commit))
         // Prune only changes fully covered by the durable new entry.
         for (const [key, earlier] of commits) if (supersedes(commit, earlier)) storage.removeItem(key)
         applyChange(ledger, commit)
+        if (commit.hasGoal) hasGoal = true
       }
     }
-    return ensureSorted(ledger)
+    return { snapshot: ensureSorted(ledger), hasGoal }
   }
   const locks = globalThis.navigator?.locks
   return locks ? locks.request(fallbackKey, async () => execute()) : execute()
 }
 
-async function access(change?: Mutation): Promise<LedgerSnapshot> {
+async function accessState(change?: Mutation): Promise<LocalState> {
   const db = await (backend ??= openDatabase().catch((error: unknown) => { backend = undefined; throw error }))
   if (!db) return accessFallback(change)
   const tx = db.transaction([...storeNames], change ? 'readwrite' : 'readonly')
@@ -196,24 +224,33 @@ async function access(change?: Mutation): Promise<LedgerSnapshot> {
     tx.onabort = () => reject(tx.error ?? new Error('本地账本操作已取消'))
   })
   try {
-    const [orderTypes, orders, settings] = await Promise.all([
+    const [orderTypes, orders, templates, settings, goalMarker] = await Promise.all([
       readRequest<OrderType[]>(tx.objectStore('orderTypes').getAll()),
       readRequest<OrderRecord[]>(tx.objectStore('orders').getAll()),
+      readRequest<OrderTemplate[]>(tx.objectStore('templates').getAll()),
       readRequest<AppSettings | undefined>(tx.objectStore('settings').get(settingsId)),
+      readRequest<IDBValidKey | undefined>(tx.objectStore('settings').getKey(goalMarkerId)),
     ])
     if (!settings) throw new Error('找不到账本设置')
-    const ledger = { orderTypes, orders, settings }
+    const ledger = { orderTypes, orders, templates, settings }
+    let hasGoal = goalMarker !== undefined
     if (change) {
-      const updates = change(ledger)
+      const updates = change(ledger, hasGoal)
+      if (updates.hasGoal && !hasGoal) {
+        tx.objectStore('settings').put({id:goalMarkerId})
+        hasGoal = true
+      }
       for (const item of updates.orderTypes ?? []) tx.objectStore('orderTypes').put(item)
       for (const item of updates.orders ?? []) tx.objectStore('orders').put(item)
+      for (const item of updates.templates ?? []) tx.objectStore('templates').put(item)
       if (updates.settings) tx.objectStore('settings').put(updates.settings)
       ledger.orderTypes = mergeRecords(orderTypes, updates.orderTypes)
       ledger.orders = mergeRecords(orders, updates.orders)
+      ledger.templates = mergeRecords(templates, updates.templates)
       ledger.settings = updates.settings ?? settings
     }
     await completed
-    return ensureSorted(ledger)
+    return { snapshot: ensureSorted(ledger), hasGoal }
   } catch (error) {
     try { tx.abort() } catch { /* A failed request can already have aborted the transaction. */ }
     await completed.catch(() => undefined)
@@ -221,30 +258,48 @@ async function access(change?: Mutation): Promise<LedgerSnapshot> {
   }
 }
 
-export function loadLedger(): Promise<LedgerSnapshot> { return access() }
+async function access(change?: Mutation) { return (await accessState(change)).snapshot }
 
-export function importBackupSnapshot(snapshot: LedgerSnapshot) {
+export function loadLedger(): Promise<LedgerSnapshot> { return access() }
+export function loadLedgerForSync() { return accessState() }
+
+export function importBackupSnapshot(snapshot: LedgerSnapshot | string) {
   return mergeChanges(snapshot)
 }
 
-export function applyRemoteChanges(changes: SyncChanges) { return mergeChanges(changes) }
+export function applyRemoteChanges(changes: IncomingChanges) { return mergeChanges(changes) }
 
-function mergeChanges(changes: SyncChanges | LedgerSnapshot) {
-  return access(local => {
-    const merged = mergeLedgerSnapshots(local, changes)
+function mergeChanges(changes: IncomingChanges | LedgerSnapshot | string) {
+  return access((local, hasGoal) => {
+    const source = typeof changes === 'string' ? readBackup(changes, local.settings) : {snapshot:changes, hasGoal:undefined}
+    const incoming = source.snapshot
+    const settings = Array.isArray(incoming.settings) ? incoming.settings : [incoming.settings]
+    const incomingHasGoal = source.hasGoal ?? settings.some(item => item.goalCents !== undefined || item.goalScope !== undefined)
+    const merged = mergeLedgerSnapshots(local, incoming, hasGoal || !incomingHasGoal)
     merged.orders.reduce((total,order)=>order.deletedAt ? total : addCents(total,order.amountCents),0)
-    const orders = new Set(local.orders), types = new Set(local.orderTypes)
-    return { orders: merged.orders.filter(item => !orders.has(item)), orderTypes: merged.orderTypes.filter(item => !types.has(item)), settings: merged.settings === local.settings ? undefined : merged.settings }
+    const orders = new Set(local.orders), types = new Set(local.orderTypes), templates = new Set(local.templates)
+    return {
+      orders: merged.orders.filter(item => !orders.has(item)),
+      orderTypes: merged.orderTypes.filter(item => !types.has(item)),
+      templates: merged.templates.filter(item => !templates.has(item)),
+      settings: merged.settings === local.settings ? undefined : merged.settings,
+      hasGoal: incomingHasGoal,
+    }
   })
 }
 export interface SyncState {
+  syncVersion: number
   serverUrl: string; token: string; user: { id: string; username: string; displayName: string } | null
   lastServerSeq: number; lastSyncedAt: string | null; pendingSince: string | null
 }
-export const emptySync: SyncState = { serverUrl: '', token: '', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
+export const emptySync: SyncState = { syncVersion: 2, serverUrl: '', token: '', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
 export const syncKey = 'miku-ledger.sync.v2'
 export function loadSyncState(): SyncState {
-  try { return { ...emptySync, ...JSON.parse(localStore()?.getItem(syncKey) ?? '{}') } } catch { return { ...emptySync } }
+  try {
+    const saved = JSON.parse(localStore()?.getItem(syncKey) ?? '{}')
+    // Older clients advanced past changes to stores they could not read. Pull those once on upgrade.
+    return { ...emptySync, ...saved, syncVersion: 2, lastServerSeq: saved.syncVersion === 2 ? saved.lastServerSeq ?? 0 : 0 }
+  } catch { return { ...emptySync } }
 }
 export function saveSyncState(state: SyncState) { localStore()?.setItem(syncKey, JSON.stringify(state)) }
 
@@ -271,8 +326,35 @@ function checkTotal(orders: OrderRecord[], replacement: OrderRecord) {
   }
 }
 
-export function saveOrder(input: OrderInput, id?: string): Promise<LedgerSnapshot> {
-  return access(({ orders, orderTypes }) => {
+function buildTemplate({ templates, orderTypes }: LedgerSnapshot, input: TemplateInput, id?: string): OrderTemplate {
+  const previous = id ? existing(templates, id) : undefined
+  requireActive(previous)
+  const type = existing(orderTypes, input.typeId)
+  if (previous?.typeId !== type.id) requireActive(type)
+  const { typeId, amountCents, title, client, note, status } = input
+  const name = input.name.trim()
+  if (!name || name.length > 64) throw new RangeError('模板名须为 1 至 64 个字符')
+  const sortOrder = input.sortOrder ?? previous?.sortOrder ?? templates.reduce((next, item) => Math.max(next, item.sortOrder + 1), 0)
+  const template = { ...timestamps(previous?.id ?? newId(), previous), name, typeId, amountCents, title, client, note, status, sortOrder }
+  if (!valid('templates', template)) throw new RangeError('模板字段无效，请检查金额与接单信息')
+  return template
+}
+
+export function saveTemplate(input: TemplateInput, id?: string) {
+  return access(ledger => ({ templates: [buildTemplate(ledger, input, id)] }))
+}
+
+export function deleteTemplate(id: string) {
+  return access(({ templates }) => ({ templates: [changeDeletion(existing(templates, id), true)] }))
+}
+
+export function restoreTemplate(id: string) {
+  return access(({ templates }) => ({ templates: [changeDeletion(existing(templates, id), false)] }))
+}
+
+export function saveOrder(input: OrderInput, id?: string, templateName?: string): Promise<LedgerSnapshot> {
+  return access(ledger => {
+    const { orders, orderTypes } = ledger
     const previous = id ? existing(orders, id) : undefined
     requireActive(previous)
     const type = existing(orderTypes, input.typeId)
@@ -282,6 +364,10 @@ export function saveOrder(input: OrderInput, id?: string): Promise<LedgerSnapsho
     if (input.status !== 'paid' && input.status !== 'pending') throw new RangeError('请选择有效的收款状态')
     const order = { ...input, ...timestamps(previous?.id ?? newId(), previous) }
     checkTotal(orders, order)
+    if (templateName !== undefined) {
+      const name = templateName.trim() || (input.title.trim() || type.name).slice(0, 64)
+      return { orders: [order], templates: [buildTemplate(ledger, { ...input, name })] }
+    }
     return { orders: [order] }
   })
 }
@@ -341,7 +427,11 @@ export function saveSettings(patch: SettingsPatch): Promise<LedgerSnapshot> {
     requireActive(settings)
     if (patch.recentDays !== undefined) getRecentDaysRange(patch.recentDays)
     if (patch.theme !== undefined && !['miku-light', 'miku-dark', 'minimal'].includes(patch.theme)) throw new RangeError('请选择有效主题')
-    return { settings: { ...timestamps(settings.id, settings), theme: patch.theme ?? settings.theme, recentDays: patch.recentDays ?? settings.recentDays } }
+    if (patch.goalCents !== undefined && (!Number.isSafeInteger(patch.goalCents) || patch.goalCents < 0)) throw new RangeError('目标金额必须为非负整数分')
+    if (patch.goalScope !== undefined && !['recent', 'month'].includes(patch.goalScope)) throw new RangeError('请选择有效的目标周期')
+    return { hasGoal: patch.goalCents !== undefined || patch.goalScope !== undefined,
+      settings: { ...timestamps(settings.id, settings), theme: patch.theme ?? settings.theme, recentDays: patch.recentDays ?? settings.recentDays,
+      goalCents: patch.goalCents ?? settings.goalCents, goalScope: patch.goalScope ?? settings.goalScope } }
   })
 }
 

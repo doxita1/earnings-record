@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState, type RefObject } from 'react'
 import { CalendarDays, Check, ChevronDown, CircleDashed, ListFilter, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react'
 import type { OrderRecord, OrderType } from '../domain/types'
 import { formatDateLabel, isDateInRange, shiftDateString } from '../domain/dateUtils'
@@ -10,6 +10,7 @@ export interface RecordActions {
   onDelete: (order: OrderRecord) => void
 }
 interface Props extends RecordActions {
+  searchInput: RefObject<HTMLInputElement | null>
   initialDate?: string
   records: OrderRecord[]
   types: OrderType[]
@@ -29,10 +30,8 @@ export function RecordRow({order,type,onEdit,onToggle,onDelete}:RecordActions & 
         </div>
 }
 
-export function RecordList({records, types, range, today, onAdd, onEdit, onToggle, onDelete, initialDate=''}: Props) {
+export function RecordList({records, types, range, today, onAdd, onEdit, onToggle, onDelete, searchInput, initialDate=''}: Props) {
   const [date, setDate] = useState(initialDate), [query,setQuery]=useState(''), [status,setStatus]=useState('')
-  const search=useRef<HTMLInputElement>(null)
-  useEffect(()=>{const focus=(event:KeyboardEvent)=>{if(event.key==='/' && !event.ctrlKey && !event.metaKey && !event.altKey && !document.querySelector('dialog[open]') && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))){event.preventDefault();search.current?.focus()}};window.addEventListener('keydown',focus);return()=>window.removeEventListener('keydown',focus)},[])
   const [recentOnly, setRecentOnly] = useState(true)
   const [limit, setLimit] = useState(40)
   const yesterday = shiftDateString(today, -1)
@@ -64,7 +63,7 @@ export function RecordList({records, types, range, today, onAdd, onEdit, onToggl
       {date && <button className="text-btn" onClick={() => chooseDate('')}>清除筛选</button>}
       <label className="toggle-label"><input type="checkbox" checked={recentOnly} onChange={e => { setRecentOnly(e.target.checked); setLimit(40) }}/><i/>仅看最近 {range.days} 天</label>
     </div>
-    <div className="search-tools"><label><input ref={search} type="search" aria-label="搜索记录" placeholder="搜索标题、客户、备注或类型" value={query} onChange={event=>{setQuery(event.target.value);setLimit(40)}}/>{query && <button onClick={()=>{setQuery('');search.current?.focus()}}>清空</button>}</label><div className="filter-pills">{[['','全部'],['paid','已收款'],['pending','待结算']].map(([id,label])=><button key={id} aria-pressed={status===id} onClick={()=>{setStatus(id);setLimit(40)}}>{label}</button>)}</div>{pending>0 && <small>待收 <Money cents={pending}/></small>}<strong>共 {filtered.length} 单 · 合计 <Money cents={filtered.reduce((sum,order)=>sum+order.amountCents,0)}/></strong></div>
+    <div className="search-tools"><label><input ref={searchInput} type="search" aria-label="搜索记录" placeholder="搜索标题、客户、备注" value={query} onChange={event=>{setQuery(event.target.value);setLimit(40)}}/>{query && <button onClick={()=>{setQuery('');searchInput.current?.focus()}}>清空</button>}</label><div className="filter-pills">{[['','全部'],['paid','已收款'],['pending','待结算']].map(([id,label])=><button key={id} aria-pressed={status===id} onClick={()=>{setStatus(id);setLimit(40)}}>{label}</button>)}</div>{pending>0 && <small>待收 <Money cents={pending}/></small>}<strong>共 {filtered.length} 单 · 合计 <Money cents={filtered.reduce((sum,order)=>sum+order.amountCents,0)}/></strong></div>
     {groups.size ? Array.from(groups, ([day, group]) => <div className="record-group" key={day}>
       <div className="group-label"><span>{formatDateLabel(day)} <small>{day}</small></span><b>当日小计 <Money cents={group.cents}/></b></div>
       {group.orders.map(order=><RecordRow key={order.id} order={order} type={types.find(type=>type.id===order.typeId)} {...{onEdit,onToggle,onDelete}}/>)}

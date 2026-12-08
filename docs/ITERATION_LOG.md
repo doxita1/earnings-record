@@ -40,5 +40,16 @@
   - 同步 `android/` 至 `versionCode 3 / versionName 0.3.0`，更新 `releases/latest/` 为 `v0.3.0`。
 - **总参谋验收结果**：83 项单元测试与服务端同步测试 100% 通过；10 张桌面/手机多主题截图逐张复审通过；`MikuLedger.exe` 内置同步中心启动健康检查 `version: 0.3.0` 通过；远程 GitHub Actions `v0.2.0` Android APK 构建已确认 `success`！记入 3 项像素级微调并入 Iteration 4（搜索框最小宽度防占位文字微裁切、手机顶栏云图标间距、手机趋势图底部操作条同行对齐）。
 
+## Iteration 4 · `v1.0.0` 常用接单模板 + 阶段目标 + 初音视觉精修 + 细节全清 (`2026-12-08`)
+- **执行引擎**：`codex exec -m gpt-6.2-astra -c model_reasoning_effort="ultra" -c service_tier="fast"`
+- **核心交付**：
+  - 常用接单模板（`OrderTemplate`）全链路支持：IndexedDB `v1 → v2` 无损升级、云端双向同步、JSON 备份恢复及兼容 `v0.3.0` 旧备份；记账弹窗支持顶部模板胶囊 1 秒速填、「管理模板」快捷增删、勾选「存为常用模板」与最近 5 位历史客户点选。
+  - 阶段收入目标进度条（`goal.ts` / `GoalModal.tsx`）：支持按「当前周期（最近 XX 天）」或「自然月（本月）」设定目标并同步上云；Hero 卡片展示柔和 Miku 进度条与还差金额，达标点亮 `目标已达成 ♪` 精致徽章。
+  - 初音未来视觉精修：耳机 SVG 增添发饰洋红高光与 `01` 柔光细节，新增记账/达标时声波微律动反馈（遵循 `prefers-reduced-motion`）；桌面端新增 `?` 快捷键卡（`N / S / / / G / Esc`）。
+  - 像素级修复全部到位：桌面搜索框加宽不裁切、手机端顶栏云图标留白舒适、手机端趋势图底部 `查看当天记录` 与 `< >` 翻页同行对齐。
+  - 同步 `android/` 至 `versionCode 4 / versionName 1.0.0`，更新 `releases/latest/` 为 `v1.0.0`。
+- **总参谋验收结果**：103 项单元测试与集成测试（含真实 Chromium `v0.3.0 → v1.0.0` 迁移核对、双端模板/目标同步）100% 通过；17 张桌面/手机多主题截图审查无瑕疵；`MikuLedger.exe` 启动与 `/api/health` (`v1.0.0`) 验收通过；远程 GitHub Actions `v0.3.0`（含原生 `BackupFiles.java`）Android APK 构建再次一次 `success`！
+
+
 
 

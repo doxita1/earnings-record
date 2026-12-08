@@ -6,11 +6,11 @@ import { networkInterfaces } from 'node:os'
 import path from 'node:path'
 import { wins } from './winner.mjs'
 
-const stores = ['orderTypes', 'orders', 'settings']
+const legacyStores = ['orderTypes', 'orders', 'settings']
 const now = () => new Date().toISOString()
 const digest = value => createHash('sha256').update(value).digest('hex')
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }) }
-import { text, integer, valid } from './validation.mjs'
+import { text, integer, valid, withGoal } from './validation.mjs'
 async function body(req) {
   const chunks = []; let size = 0
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) fail(415,'需要 JSON 请求')
@@ -50,7 +50,7 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
         res.setHeader('Content-Type',mime[path.extname(file)] ?? 'application/octet-stream');createReadStream(file).on('error',()=>res.destroy()).pipe(res);return
       }
       res.setHeader('Cache-Control','no-store')
-      if (route === '/api/health' && req.method === 'GET') return send(200,{ok:true,service:'miku-ledger-sync',version:'0.3.0',serverTime:now()})
+      if (route === '/api/health' && req.method === 'GET') return send(200,{ok:true,service:'miku-ledger-sync',version:'1.0.0',serverTime:now()})
       if (['/api/auth/login','/api/auth/register'].includes(route) && req.method === 'POST') {
         const {username,password,displayName,deviceName} = await body(req)
         if (!text(username,32) || !/^[\p{Script=Han}A-Za-z0-9_-]{2,32}$/u.test(username) || !text(password,1024) || password.length<6 || (displayName != null && !text(displayName,128))) fail(400,'用户名、密码或昵称格式不正确')
@@ -70,16 +70,30 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
       if(route==='/api/auth/logout' && req.method==='POST'){db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(token));return send(200,{ok:true})}
       if(route!=='/api/sync'||req.method!=='POST') fail(404,'未找到接口')
       const {sinceSeq,changes}=await body(req)
+      const supportsTemplates = changes != null && Object.hasOwn(changes,'templates')
+      const stores = supportsTemplates ? [...legacyStores,'templates'] : legacyStores
       if(!integer(sinceSeq)||!stores.every(store=>Array.isArray(changes?.[store]) && changes[store].every(entity=>valid(store,entity)))) fail(400,'同步记录格式不正确')
       db.exec('BEGIN IMMEDIATE');let acceptedCount=0
       try {
         const find=db.prepare('SELECT payload_json FROM sync_entities WHERE user_id=? AND store_name=? AND entity_id=?'), next=db.prepare('UPDATE seq_counter SET seq=seq+1 RETURNING seq'), put=db.prepare('INSERT OR REPLACE INTO sync_entities VALUES(?,?,?,?,?,?,?)')
-        for(const store of stores) for(const entity of changes[store]) {
-          const row=find.get(user.id,store,entity.id);if(!wins(entity,row && JSON.parse(row.payload_json))) continue
+        for(const store of stores) for(const incoming of changes[store]) {
+          const row=find.get(user.id,store,incoming.id)
+          const current = row && JSON.parse(row.payload_json)
+          const entity = store === 'settings' ? withGoal(incoming, current) : incoming
+          if(!wins(entity, current && store === 'settings' ? withGoal(current) : current)) continue
           put.run(user.id,store,entity.id,JSON.stringify(entity),entity.updatedAt,entity.deletedAt,next.get().seq);acceptedCount++
         }
-        const serverSeq=db.prepare('SELECT seq FROM seq_counter').get().seq, result={orders:[],orderTypes:[],settings:[]}
-        for(const row of db.prepare('SELECT * FROM sync_entities WHERE user_id=? AND server_seq>? ORDER BY server_seq').iterate(user.id,sinceSeq>serverSeq?0:sinceSeq)) result[row.store_name].push(JSON.parse(row.payload_json))
+        const serverSeq=db.prepare('SELECT seq FROM seq_counter').get().seq
+        const result=Object.fromEntries(stores.map(store=>[store, []]))
+        for(const row of db.prepare('SELECT * FROM sync_entities WHERE user_id=? AND server_seq>? ORDER BY server_seq').iterate(user.id,sinceSeq>serverSeq?0:sinceSeq)) {
+          if (!stores.includes(row.store_name)) continue
+          let value = JSON.parse(row.payload_json)
+          if (row.store_name === 'settings') {
+            if (supportsTemplates) value = withGoal(value)
+            else { delete value.goalCents; delete value.goalScope }
+          }
+          result[row.store_name].push(value)
+        }
         db.exec('COMMIT');return send(200,{serverSeq,changes:result,acceptedCount,serverTime:now()})
       } catch(error){if(db.isTransaction) db.exec('ROLLBACK');throw error}
     } catch(error){send(error.status??500,{error:error.status?error.message:'服务暂时不可用'})}
