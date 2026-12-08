@@ -10,6 +10,39 @@ import type { OrderRecord } from '../domain/types'
 const serverModule = '../../server/syncServer.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
+it('两个设备读写预计日并兼容 v1.1 客户端，缺失与显式清空分别处理', async () => {
+  const hub = await (await import(serverModule)).createSyncServer({dbPath:':memory:',port:0})
+  const post = async (route:string, body:unknown, token = '') => {
+    const res = await fetch(hub.localUrl + '/api/' + route, {method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)})
+    return {status:res.status, data:await res.json()}
+  }
+  const credentials = {username:'weekly',password:'password'}
+  const sync = (token:string, orders:unknown[], legacy = false, sinceSeq = 0) => post('sync', {
+    ...(legacy ? {} : {syncVersion:3}), sinceSeq, changes:{orders,settings:[],templates:[],orderTypes:[]},
+  },token)
+  const time = (day:number) => new Date(Date.UTC(2024,1,day)).toISOString()
+  const old = {id:'week', date:'2024-02-29', status:'pending',typeId:'type-ppt',amountCents:55000,
+    title:'精修',note:'',client:'',createdAt:time(1),updatedAt:time(1),deletedAt:null}
+  try {
+    const a = (await post('auth/register',credentials)).data.token
+    const b = (await post('auth/login',credentials)).data.token
+    await sync(b,[old],true)
+    const seeded = (await sync(a,[])).data.changes.orders[0]
+    expect(seeded).toEqual({...old,expectedPayDate:null})
+    const scheduled = {...seeded,updatedAt:time(2),expectedPayDate:'2024-03-07'}
+    const seq = (await sync(a,[scheduled])).data.serverSeq
+    const legacyView = (await sync(b,[],true)).data.changes.orders[0]
+    expect(legacyView).not.toHaveProperty('expectedPayDate')
+    await sync(b,[{...legacyView,updatedAt:time(3),title:'新标题'}],true,seq)
+    const received = (await sync(a,[],false,seq)).data.changes.orders[0]
+    expect(received).toEqual({...scheduled,updatedAt:time(3),title:'新标题'})
+    expect((await sync(b,[{...received,expectedPayDate:'2024-02-30'}])).status).toBe(400)
+    await sync(b,[{...received,expectedPayDate:null,updatedAt:time(4)}])
+    expect((await sync(a,[])).data.changes.orders[0].expectedPayDate).toBeNull()
+  } finally { await hub.close() }
+})
+
 it('静态文件、健康检查、预检和编码错误响应都包含安全头', async () => {
   const hub = await (await import(serverModule)).createSyncServer({dbPath:':memory:', port:0, staticDir:path.join(root, 'public')})
   try {
@@ -21,7 +54,7 @@ it('静态文件、健康检查、预检和编码错误响应都包含安全头'
       expect(res.status).toBe(status)
       expect(res.headers.get('X-Frame-Options')).toBe('DENY')
       expect(res.headers.get('Referrer-Policy')).toBe('no-referrer')
-      if (route === '/api/health') expect(await res.json()).toMatchObject({ok:true, version:'1.1.0'})
+      if (route === '/api/health') expect(await res.json()).toMatchObject({ok:true, version:'1.2.0'})
       else if (status === 400) expect(await res.json()).toEqual({error:'请求地址编码无效'})
       else await res.arrayBuffer()
     }
@@ -94,8 +127,8 @@ it('真实 SQLite 服务：认证、事务回滚、两台离线设备的增删�
   }
   const credentials = { username: '设备_1', password: 'secret1' }
   const time = (day: number) => new Date(day * 86400000).toISOString()
-  const record = (id: string, day: number): OrderRecord => ({ id, amountCents: 123, date: '2026-01-01', typeId: 'type-ppt', title: id, note: '', client: '', status: 'paid', createdAt: time(1), updatedAt: time(day), deletedAt: null })
-  const sync = (token: string, sinceSeq: number, orders: OrderRecord[]) => request('sync', { sinceSeq, changes: { orders, settings: [], orderTypes: [] } }, token)
+  const record = (id: string, day: number): OrderRecord => ({ id, amountCents: 123, date: '2026-01-01', expectedPayDate: null, typeId: 'type-ppt', title: id, note: '', client: '', status: 'paid', createdAt: time(1), updatedAt: time(day), deletedAt: null })
+  const sync = (token: string, sinceSeq: number, orders: OrderRecord[]) => request('sync', { syncVersion:3,sinceSeq, changes: { orders, settings: [], orderTypes: [] } }, token)
   try {
     const first = await request('auth/register', credentials)
     expect(first.status).toBe(200)

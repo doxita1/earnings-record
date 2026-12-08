@@ -157,8 +157,8 @@ try {
   assert.deepEqual(merged.orderTypes, before.orderTypes)
   assert.deepEqual(merged.templates, afterWrite.templates)
   const byId = rows => new Map(rows.map(record => [record.id, record]))
-  const expected = byId([...afterWrite.orders, ...oldBackup.orders])
-  assert.deepEqual(byId(merged.orders), expected)
+  const expected = byId([...afterWrite.orders, ...oldBackup.orders.map(record => ({ expectedPayDate: null, ...record }))])
+  assert.deepEqual(byId(merged.orders.map(record => ({ expectedPayDate: null, ...record }))), expected)
   assert.equal(merged.orders.length, before.orders.length + 2)
   const expectedSettings = afterWrite.settings.map(record => record.id === 'preferences' ?
     { ...oldBackup.settings, goalScope: 'month', goalCents: 500000 } : record)

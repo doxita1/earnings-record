@@ -2,10 +2,11 @@
 import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import { getTodayDateString, shiftDateString } from '../domain/dateUtils'
 import { addCents, formatCentsShort, parseYuanToCents } from '../domain/moneyUtils'
+import { getQuickExpectedDates } from '../domain/receivables'
 import type { OrderInput, OrderType } from '../domain/types'
 import { TypeIcon } from './TypeIcon'
 
-export type EntryDraft = Omit<OrderInput, 'amountCents' | 'date'> & { amount: string }
+export type EntryDraft = Omit<OrderInput, 'amountCents' | 'date'> & { amount: string; expectedPayDate: string | null }
 
 function amountText(cents: number) {
   return formatCentsShort(cents).replaceAll(',', '')
@@ -19,6 +20,7 @@ export function entryDraft(source: Omit<OrderInput, 'date'> | undefined, fallbac
     client: source?.client ?? '',
     note: source?.note ?? '',
     status: source?.status ?? 'paid',
+    expectedPayDate: source?.expectedPayDate ?? null,
   }
 }
 
@@ -38,6 +40,11 @@ interface OrderFieldsProps {
 export function OrderFields({ draft, update, types, amountInput, setError, clients,
   expanded, onExpand, date, onDate }: OrderFieldsProps) {
   const today = getTodayDateString()
+  const quickDates = getQuickExpectedDates(today)
+  const choices = new Map<string, string[]>()
+  for (const [value, label] of [[quickDates.week, '+7天'], [quickDates.friday, '最近周五'], [quickDates.monthEnd, quickDates.monthEndLabel]]) {
+    choices.set(value, [...(choices.get(value) ?? []), label])
+  }
   const extraId = useId()
 
   function addAmount(yuan: number) {
@@ -67,6 +74,33 @@ export function OrderFields({ draft, update, types, amountInput, setError, clien
           <button type="button" key={value} onClick={() => addAmount(value)}>+{value}</button>)}
       </div>
     </div>
+    <fieldset className="lm-group payment-group">
+      <legend>收款状态</legend>
+      <div className="lm-segments lm-payment">
+        <button type="button" aria-pressed={draft.status === 'paid'} onClick={() => {
+          if (draft.status !== 'paid') update({ status: 'paid', expectedPayDate: null })
+        }}>已收款</button>
+        <button type="button" aria-pressed={draft.status === 'pending'} onClick={() => {
+          if (draft.status !== 'pending') update({ status: 'pending', expectedPayDate: quickDates.week })
+        }}>待收款（预收）</button>
+      </div>
+    </fieldset>
+    {onDate && draft.status === 'pending' && <fieldset className="lm-group expected-date-group">
+      <legend>预计收款日期</legend>
+      <div className="expected-date-inputs">
+        <div className="lm-options">
+          {Array.from(choices, ([value, labels]) => <button key={value} type="button" className="lm-chip"
+            aria-pressed={draft.expectedPayDate === value} onClick={() => update({ expectedPayDate: value })}>
+            {labels.join(' · ')}
+          </button>)}
+          <button type="button" className="lm-chip" aria-pressed={!draft.expectedPayDate}
+            onClick={() => update({ expectedPayDate: null })}>待定</button>
+        </div>
+        <input className="lm-input lm-date" name="expectedPayDate" aria-label="预计收款日期" type="date"
+          min="0001-01-01" max="9999-12-31" value={draft.expectedPayDate ?? ''}
+          onChange={event => update({ expectedPayDate: event.target.value || null })}/>
+      </div>
+    </fieldset>}
     <fieldset className="lm-group">
       <legend>接单类型</legend>
       <div className="lm-options">
@@ -98,7 +132,7 @@ export function OrderFields({ draft, update, types, amountInput, setError, clien
       {onExpand && <button type="button" className="lm-disclosure" aria-expanded={expanded} aria-controls={extraId}
         onClick={onExpand}>
         <SlidersHorizontal size={16} aria-hidden="true" /> 更多信息
-        <span>{draft.status === 'paid' ? '已收款' : '待结算'}</span><ChevronDown size={16} aria-hidden="true" />
+        <span>标题、客户、备注</span><ChevronDown size={16} aria-hidden="true" />
       </button>}
       <div id={extraId} hidden={!expanded} className="lm-extra-fields">
         <label className="lm-field"><span>简短标题</span>
@@ -119,13 +153,6 @@ export function OrderFields({ draft, update, types, amountInput, setError, clien
           <textarea className="lm-input" name="note" aria-label="备注" rows={2} value={draft.note} placeholder="选填"
             onChange={event => update({ note: event.target.value })} />
         </label>
-        <fieldset className="lm-group">
-          <legend>收款状态</legend>
-          <div className="lm-segments lm-payment">
-            <button type="button" aria-pressed={draft.status === 'paid'} onClick={() => update({ status: 'paid' })}>已收款</button>
-            <button type="button" aria-pressed={draft.status === 'pending'} onClick={() => update({ status: 'pending' })}>待结算</button>
-          </div>
-        </fieldset>
       </div>
     </div>
   </>

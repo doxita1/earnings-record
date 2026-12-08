@@ -98,10 +98,10 @@ async function exerciseLedger(mobile) {
     await dialogButton(status).click()
     await page.getByLabel('存为常用模板').check()
     assert.equal(await page.getByLabel('模板名称').inputValue(), title)
-    await dialogButton('保存记录').click()
+    await dialogButton(status === '已收款' ? '保存记录' : '保存待收').click()
     await closeForm()
   }
-  await createTemplate('PPT 精修', '300', 'PPT单', '晴空工作室', '统一封面与母版', '待结算')
+  await createTemplate('PPT 精修', '300', 'PPT单', '晴空工作室', '统一封面与母版', '待收款（预收）')
   await createTemplate('海报排版', '220', '设计单', '方格设计', '交付印刷文件', '已收款')
   await top()
   assert.match(await page.locator('.hero-goal').innerText(), /还差 ¥300.00/)
@@ -118,12 +118,12 @@ async function exerciseLedger(mobile) {
   assert.equal(await page.getByLabel('简短标题').inputValue(), 'PPT 精修')
   assert.equal(await page.getByLabel('客户名称').inputValue(), '晴空工作室')
   assert.equal(await page.getByLabel('备注', {exact:true}).inputValue(), '统一封面与母版')
-  assert.equal(await dialogButton('待结算').getAttribute('aria-pressed'), 'true')
+  assert.equal(await dialogButton('待收款（预收）').getAttribute('aria-pressed'), 'true')
   if (mobile) {
     await page.getByLabel('客户名称').evaluate(el => el.closest('.lm-extra-fields').scrollIntoView({block:'start'}))
     await screenshot(page, mobile, 'history-clients')
   }
-  await dialogButton('保存记录').click()
+  await dialogButton('保存待收').click()
   await closeForm()
   await page.locator('.goal-reached').waitFor()
   assert.equal(await bar.getAttribute('aria-valuenow'), '100')

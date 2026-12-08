@@ -20,6 +20,7 @@ export interface OrderRecord extends LedgerEntity {
   typeId: string
   amountCents: number
   date: string
+  expectedPayDate: string | null
   title: string
   note: string
   client: string
@@ -33,12 +34,13 @@ export interface AppSettings extends LedgerEntity {
   goalScope: GoalScope
 }
 
-export type OrderInput = Pick<OrderRecord, 'typeId' | 'amountCents' | 'date' | 'title' | 'note' | 'client' | 'status'>
-export interface OrderTemplate extends LedgerEntity, Omit<OrderInput, 'date'> {
+type OrderFields = Pick<OrderRecord, 'typeId' | 'amountCents' | 'title' | 'note' | 'client' | 'status'>
+export type OrderInput = OrderFields & { date: string; expectedPayDate?: string | null }
+export interface OrderTemplate extends LedgerEntity, OrderFields {
   name: string
   sortOrder: number
 }
-export type TemplateInput = Omit<OrderInput, 'date'> & { name: string; sortOrder?: number }
+export type TemplateInput = OrderFields & { name: string; sortOrder?: number }
 export type TypeInput = Pick<OrderType, 'name' | 'icon' | 'color'> & Partial<Pick<OrderType, 'sortOrder'>>
 export type SettingsPatch = Partial<Pick<AppSettings, 'theme' | 'recentDays' | 'goalCents' | 'goalScope'>>
 

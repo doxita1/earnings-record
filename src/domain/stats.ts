@@ -8,6 +8,8 @@ interface Totals {
 }
 
 export interface TypeStats extends Totals {
+  paidCents: number
+  pendingCents: number
   typeId: string
   averageCents: number
   sharePercent: number
@@ -34,25 +36,25 @@ export function computeRecentWindowStats(
   anchorDate?: string,
 ) {
   const range = getRecentDaysRange(recentDays, anchorDate)
-  const all = { totalCents: 0, orderCount: 0 }
-  const byType = new Map<string, Totals>()
+  const empty = () => ({ totalCents: 0, orderCount: 0, paidCents: 0, pendingCents: 0 })
+  const all = empty()
+  const byType = new Map<string, ReturnType<typeof empty>>()
   const byDate = new Map<string, DailyPoint>()
   const counts = new Map<string,{all:number;selected:number}>()
-  let paidCents = 0
-  let pendingCents = 0
   for (const type of orderTypes) {
-    if (type.deletedAt === null) byType.set(type.id, { totalCents: 0, orderCount: 0 })
+    if (type.deletedAt === null) byType.set(type.id, empty())
   }
 
   for (const order of orders) {
     if (order.deletedAt !== null || !isDateInRange(order.date, range)) continue
     all.totalCents = addCents(all.totalCents, order.amountCents)
     all.orderCount++
-    if (order.status === 'paid') paidCents += order.amountCents
-    else pendingCents += order.amountCents
+    const bucket = order.status === 'paid' ? 'paidCents' : 'pendingCents'
+    all[bucket] += order.amountCents
 
     // A retired type still owns its historical income.
-    const type = byType.get(order.typeId) ?? { totalCents: 0, orderCount: 0 }
+    const type = byType.get(order.typeId) ?? empty()
+    type[bucket] += order.amountCents
     type.totalCents += order.amountCents
     type.orderCount++
     byType.set(order.typeId, type)
@@ -70,14 +72,16 @@ export function computeRecentWindowStats(
   const typeStats: TypeStats[] = Array.from(byType, ([typeId, totals]) => ({
     typeId, ...totals, averageCents: averageCents(totals), sharePercent: share(totals.totalCents),
   }))
-  const selected = selectedTypeId === null ? all : byType.get(selectedTypeId) ?? { totalCents: 0, orderCount: 0 }
+  const selected = selectedTypeId === null ? all : byType.get(selectedTypeId) ?? empty()
   const getDailyPoint = (date: string): DailyPoint => byDate.get(date) ?? {
     date, allTypesTotalCents: 0, selectedTypeTotalCents: 0,
   }
   let dailySeries: DailyPoint[] | undefined
   return {
     range, allTypesTotalCents: all.totalCents, allTypesOrderCount: all.orderCount,
-    allTypesDailyAverageCents: averageCents({ totalCents: all.totalCents, orderCount: range.days }), paidCents, pendingCents,
+    allTypesDailyAverageCents: averageCents({ totalCents: all.totalCents, orderCount: range.days }),
+    paidCents: all.paidCents, pendingCents: all.pendingCents,
+    selectedTypePaidCents: selected.paidCents, selectedTypePendingCents: selected.pendingCents,
     typeStats, selectedTypeTotalCents: selected.totalCents, selectedTypeOrderCount: selected.orderCount,
     selectedTypeAverageCents: averageCents(selected), selectedTypeSharePercent: share(selected.totalCents),
     activeDays: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),

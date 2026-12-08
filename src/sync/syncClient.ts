@@ -79,7 +79,7 @@ export async function performSync() {
   const encoder = new TextEncoder()
   async function exchange(final: boolean) {
     if(loadSyncState().token!==state.token)return false
-    const result=await request<{serverSeq:number;changes:IncomingChanges;serverTime:string}>(state.serverUrl,'sync',{sinceSeq:cursor,changes},state.token)
+    const result=await request<{serverSeq:number;changes:IncomingChanges;serverTime:string}>(state.serverUrl,'sync',{sinceSeq:cursor,changes,syncVersion:state.syncVersion},state.token)
     if(loadSyncState().token!==state.token)return false
     if (result.changes.templates === undefined && (hasGoal || local.templates.length)) {
       throw new Error('请将同步服务升级至 v1.0.0 后同步模板与目标')

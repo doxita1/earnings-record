@@ -13,6 +13,40 @@ function deviceStorage(): Storage {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('v1.1 设备保留离线改动，升级后重新拉取已越过游标的预计日，并可明确清空', async () => {
+  const serverModule = '../../server/syncServer.mjs'
+  const hub = await (await import(serverModule)).createSyncServer({dbPath:':memory:',port:0})
+  const a = deviceStorage(), b = deviceStorage()
+  vi.stubGlobal('indexedDB', undefined)
+  try {
+    vi.stubGlobal('localStorage', a)
+    const authA = await registerAccount(hub.localUrl,'weekly','password','')
+    saveSyncState({...emptySync,...authA,serverUrl:hub.localUrl})
+    const ledger = await saveOrder({typeId:'type-ppt', title:'定期结算', client:'', note:'',
+      amountCents:68000, status:'pending', date:'2024-02-29', expectedPayDate:'2024-03-07'})
+    await performSync()
+    const cursor = loadSyncState().lastServerSeq
+    const authB = await loginAccount(hub.localUrl,'weekly','password')
+    vi.stubGlobal('localStorage', b)
+    const {expectedPayDate, ...oldOrder} = ledger.orders[0]
+    const offlineEdit = {...oldOrder, title:'旧版离线编辑', updatedAt:new Date(Date.parse(oldOrder.updatedAt)+1000).toISOString()}
+    b.setItem('miku-ledger.local.v1', JSON.stringify({...ledger, orders:[offlineEdit]}))
+    b.setItem(syncKey, JSON.stringify({...authB, serverUrl:hub.localUrl, syncVersion:2, lastServerSeq:cursor}))
+    expect((await loadLedger()).orders[0].expectedPayDate).toBeNull()
+    await performSync()
+    const upgraded = (await loadLedger()).orders[0]
+    expect(upgraded).toEqual({...offlineEdit, expectedPayDate})
+    vi.stubGlobal('localStorage', a)
+    await performSync()
+    expect((await loadLedger()).orders[0]).toEqual(upgraded)
+    await saveOrder({...upgraded, expectedPayDate:null},upgraded.id)
+    await performSync()
+    vi.stubGlobal('localStorage', b)
+    await performSync()
+    expect((await loadLedger()).orders[0].expectedPayDate).toBeNull()
+  } finally { await hub.close() }
+})
+
 it.each([
   { clockOffset:1000, clear:false },
   { clockOffset:0, clear:false },

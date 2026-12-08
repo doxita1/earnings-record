@@ -1,9 +1,10 @@
 import { wins } from '../../server/winner.mjs'
-import { withGoal } from '../../server/validation.mjs'
+import { withGoal, withExpectedPayDate } from '../../server/validation.mjs'
 import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderRecord, OrderTemplate, OrderType } from './types'
 
 type IncomingSettings = Omit<AppSettings, 'goalScope' | 'goalCents'> & Partial<Pick<AppSettings, 'goalScope' | 'goalCents'>>
-export interface SyncChanges { orderTypes: OrderType[]; orders: OrderRecord[]; templates: OrderTemplate[]; settings: IncomingSettings[] }
+type IncomingOrder = Omit<OrderRecord, 'expectedPayDate'> & Partial<Pick<OrderRecord, 'expectedPayDate'>>
+export interface SyncChanges { orderTypes: OrderType[]; orders: IncomingOrder[]; templates: OrderTemplate[]; settings: IncomingSettings[] }
 export type IncomingChanges = Pick<SyncChanges,'orderTypes' | 'orders'> & { templates?: OrderTemplate[]; settings: IncomingSettings[] }
 export function mergeEntityLists<T extends LedgerEntity>(local: T[], remote: T[]): T[] {
   const items = new Map<string, T>()
@@ -20,7 +21,11 @@ export function mergeLedgerSnapshots(local: LedgerSnapshot, remote: IncomingChan
     const newest = mergeEntityLists([], candidates)[0]
     current = { ...current, goalCents: newest.goalCents, goalScope: newest.goalScope }
   }
-  return { orders: mergeEntityLists(local.orders, remote.orders), orderTypes: mergeEntityLists(local.orderTypes, remote.orderTypes),
+  const currentOrders = new Map(local.orders.map(order => [order.id, order]))
+  const incomingOrders = remote.orders.map(order => withExpectedPayDate(order, currentOrders.get(order.id)))
+  const remoteById = new Map(incomingOrders.map(order => [order.id, order]))
+  const localOrders = local.orders.map(order => withExpectedPayDate(order, remoteById.get(order.id)))
+  return { orders: mergeEntityLists(localOrders, incomingOrders), orderTypes: mergeEntityLists(local.orderTypes, remote.orderTypes),
     templates: mergeEntityLists(local.templates, remote.templates ?? []),
     settings: mergeEntityLists([current], candidates)[0] }
 }

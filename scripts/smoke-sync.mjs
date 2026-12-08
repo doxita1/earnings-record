@@ -62,7 +62,7 @@ async function verifyTemplate(page, expected) {
 }
 
 const original = { name: '提案尾款', amount: '73.39', type: '设计单', title: '封面精修',
-  client: '海岸工作室', note: '含一次返修', status: '待结算' }
+  client: '海岸工作室', note: '含一次返修', status: '待收款（预收）' }
 const revised = { name: '提案精修', amount: '95.50', type: 'PPT单', title: '演示文稿精修',
   client: '晴空工作室', note: '含两次返修', status: '已收款' }
 
@@ -82,7 +82,7 @@ try {
   await button(editor, original.status).click()
   await editor.getByLabel('存为常用模板').check()
   await editor.getByLabel('模板名称').fill(original.name)
-  await button(editor, '保存记录').click()
+  await button(editor, '保存待收').click()
   await button(desktop, '设定阶段目标').click()
   await button(editor, '¥3,000').click()
   await button(editor, '自然月（本月）').click()

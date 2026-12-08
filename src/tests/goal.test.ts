@@ -8,7 +8,7 @@ const time = '2024-02-01T00:00:00.000Z'
 function order(date: string, cents: number, patch: Partial<OrderRecord> = {}): OrderRecord {
   return {
     id: date, createdAt: time, updatedAt: time, deletedAt: null, typeId: 'design',
-    amountCents: cents, date, title: '', client: '', note: '', status: 'paid', ...patch,
+    amountCents: cents, date, expectedPayDate: null, title: '', client: '', note: '', status: 'paid', ...patch,
   }
 }
 

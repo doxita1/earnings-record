@@ -2,6 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowLeft, CalendarDays, Check, ChevronRight, CircleAlert, CircleHelp, LayoutDashboard, Menu, Moon, Palette, PanelLeft, Plus, ReceiptText, Sun, X } from 'lucide-react'
 import { getTodayDateString } from './domain/dateUtils'
 import { computeRecentWindowStats } from './domain/stats'
+import { computeReceivablesSummary } from './domain/receivables'
+import { ReceivablesPreview, ReceivablesView } from './components/ReceivablesView'
+import { HandCoins } from 'lucide-react'
 import type { AppSettings, OrderInput, OrderRecord, OrderType, SettingsPatch, TypeInput } from './domain/types'
 import * as db from './storage/db'
 import { Brand } from './components/Brand'
@@ -21,9 +24,11 @@ import { CalendarView } from './components/CalendarView'
 import { TrendChart } from './components/TrendChart'
 import './themes/ledger.css'
 import './themes/workbench.css'
+import './themes/receivables.css'
 
 type Ledger = Awaited<ReturnType<typeof db.loadLedger>>
-type Modal = { kind: 'order'; order?: OrderRecord; initialOrder?: OrderInput; typeId?: string; date?: string } | { kind: 'type'; type?: OrderType; nextOrder?: { date?: string } } | { kind: 'goal' | 'shortcuts' } | null
+type NewOrder = { date?: string; initialPending?: boolean }
+type Modal = ({ kind: 'order'; order?: OrderRecord; initialOrder?: OrderInput; typeId?: string } & NewOrder) | { kind: 'type'; type?: OrderType; nextOrder?: NewOrder } | { kind: 'goal' | 'shortcuts' } | null
 type Notice = { id: number; message: string; undo?: () => Promise<void>; error?: boolean }
 const themes = [
   { id: 'miku-light', name: '初音晴空', Icon: Sun },
@@ -32,6 +37,7 @@ const themes = [
 ] as const
 const overview = '#/overview'
 const ordersView = '#/orders'
+const receivablesRoute = '#/receivables'
 const typeRoute = (id: string) => '#/types/' + encodeURIComponent(id)
 const errorText = (e: unknown) => e instanceof Error && /[\u3400-\u9fff]/u.test(e.message) ? e.message : '账本操作失败，请检查本地存储空间并重试'
 
@@ -89,8 +95,9 @@ export default function App() {
   const type = activeTypes.find(t => typeRoute(t.id) === route)
   const allRecords = route === ordersView
   const calendar=route==='#/calendar'
-  const isHome = !allRecords && !type && !calendar
-  const title = type?.name ?? (calendar ? '日历账本' : allRecords ? '接单记录' : '收入总览')
+  const receivables = route === receivablesRoute
+  const isHome = !allRecords && !type && !calendar && !receivables
+  const title = type?.name ?? (receivables ? '待收款' : calendar ? '日历账本' : allRecords ? '接单记录' : '收入总览')
   const theme = ledger?.settings.theme ?? 'miku-light'
   const days = ledger?.settings.recentDays ?? 30
   useLayoutEffect(() => {
@@ -98,6 +105,7 @@ export default function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())
   }, [theme])
   const stats = useMemo(() => ledger && computeRecentWindowStats(ledger.orders, ledger.orderTypes, days, type?.id ?? null, today), [ledger, days, type, today])
+  const summary = useMemo(() => computeReceivablesSummary(records, today), [records, today])
   function goto(hash: string) { setMobileMenu(false); if (location.hash !== hash) location.hash = hash }
   function persistSettings(patch: SettingsPatch) {
     const saving = settingsQueue.current.then(async () => applyLedger(await db.saveSettings(patch)))
@@ -111,8 +119,8 @@ export default function App() {
     await persistSettings(patch)
     setModal(null)
   }
-  const add = useCallback((id?: string, date?: string) => {
-    setModal(activeTypes.length ? { kind: 'order', typeId: id ?? type?.id, date } : {kind: 'type', nextOrder: { date }})
+  const add = useCallback((id?: string, date?: string, initialPending = false) => {
+    setModal(activeTypes.length ? { kind: 'order', typeId: id ?? type?.id, date, initialPending } : {kind: 'type', nextOrder: { date, initialPending }})
     setMobileMenu(false)
   }, [activeTypes.length, type?.id])
   useEffect(() => {
@@ -129,6 +137,7 @@ export default function App() {
       if (syncOpen || dataOpen) return
       if (e.key.toLowerCase() === 's') { e.preventDefault(); if(account.state.user) void account.sync(); else openSync(true) }
       if (e.key.toLowerCase() === 'n') { e.preventDefault(); add() }
+      if (e.key.toLowerCase() === 'p') { e.preventDefault(); add(undefined, undefined, true) }
       if (e.key === '?' || e.key.toLowerCase() === 'g') {
         e.preventDefault()
         setMobileMenu(false)
@@ -159,7 +168,7 @@ export default function App() {
     const saved = await db.saveOrderType(input, current?.type?.id)
     applyLedger(saved)
     const newType = current?.nextOrder ? saved.orderTypes.find(t => t.deletedAt === null && t.name === input.name.trim()) : undefined
-    setModal(current?.nextOrder ? {kind: 'order', typeId: newType?.id, date: current.nextOrder.date} : null)
+    setModal(current?.nextOrder ? {kind: 'order', typeId: newType?.id, ...current.nextOrder} : null)
     notify(current?.type ? '接单类型已更新' : '接单类型已创建')
   }
   async function removeType(item: OrderType) {
@@ -177,6 +186,9 @@ export default function App() {
   async function toggleStatus(item: OrderRecord) {
     try {
       applyLedger(await db.setOrderStatus(item.id, item.status === 'paid' ? 'pending' : 'paid'))
+      notify(item.status === 'pending' ? '已确认到账' : '已标为待收款', async () => {
+        applyLedger(await db.setOrderStatus(item.id, item.status))
+      })
     } catch (e) { notify(errorText(e), undefined, true) }
   }
   async function demo() {
@@ -188,6 +200,8 @@ export default function App() {
   if (!ledger || !stats) return <main className="boot-screen"><Brand/><p role="status">{failure || '正在打开本地账本…'}</p>{failure && <button onClick={() => void refresh().catch(() => undefined)}>重新打开</button>}</main>
   const inPeriod = records.filter(o => o.date >= stats.range.startDate && o.date <= stats.range.endDate)
   const editOrder = (order: OrderRecord) => setModal({kind: 'order', order})
+  const addPending = (id?: string) => add(id, undefined, true)
+  const openReceivables = () => goto(receivablesRoute)
   const trend=<TrendChart key={route+days} stats={stats} type={type} onDay={date=>{const target=type?route:ordersView;setDayFilter({route:target,date,tick:Date.now()});goto(target);requestAnimationFrame(()=>document.querySelector('.records-panel')?.scrollIntoView({block:'start'}))}}/>
   return <div className="app-shell">
     <a className="skip-link" href="#main-content" onClick={e => {e.preventDefault(); document.getElementById('main-content')?.focus()}}>跳到主要内容</a>
@@ -197,6 +211,7 @@ export default function App() {
       <nav aria-label="主导航"><div className="nav-label">工作台</div>
         <button className={'nav-item' + (isHome ? ' active' : '')} aria-current={isHome ? 'page' : undefined} onClick={() => goto(overview)}><LayoutDashboard/>收入总览</button>
         <button className={'nav-item' + (allRecords ? ' active' : '')} aria-current={allRecords ? 'page' : undefined} onClick={() => goto(ordersView)}><ReceiptText/>接单记录</button>
+        <button className={'nav-item' + (receivables ? ' active' : '')} aria-label="待收款" aria-current={receivables ? 'page' : undefined} onClick={openReceivables}><HandCoins/>待收款{summary.pendingCount > 0 && <span className="receivable-count">{summary.pendingCount}</span>}</button>
         <button className={'nav-item'+(calendar?' active':'')} aria-current={calendar?'page':undefined} onClick={()=>goto('#/calendar')}><CalendarDays/>日历账本</button>
         <button className="nav-item" onClick={()=>{setMobileMenu(false);openData(true)}}><Archive/>数据备份</button>
         <div className="nav-separator"/><div className="nav-label with-action">接单类型<button className="icon-btn" title="添加接单类型" onClick={() => {setMobileMenu(false); setModal({kind: 'type'})}}><Plus size={16}/></button></div>
@@ -216,11 +231,12 @@ export default function App() {
         {failure && <div className="inline-error" role="alert">{failure}</div>}
         {type && <button className="back-link" onClick={() => goto(overview)}><ArrowLeft size={16}/>返回所有接单类型</button>}
         <div className="page-heading"><div><div className="page-title">{type && <TypeBadge type={type}/>}<h1>{title}</h1></div>
-          <div className="date-range"><CalendarDays size={14}/>{calendar?'按日查看收入与回款':stats.range.startDate+' ~ '+stats.range.endDate}</div></div>
-          {!calendar&&<PeriodControl days={days} anchor={today} onChange={recentDays => changeSettings({recentDays})}/>}
+          <div className="date-range"><CalendarDays size={14}/>{receivables ? '截至 ' + today : calendar?'按日查看收入与回款':stats.range.startDate+' ~ '+stats.range.endDate}</div></div>
+          {!calendar && !receivables && <PeriodControl days={days} anchor={today} onChange={recentDays => changeSettings({recentDays})}/>}
         </div>
-        {calendar ? <CalendarView today={today} records={records} types={ledger.orderTypes} onAdd={add} onEdit={editOrder} onDelete={removeOrder} onToggle={toggleStatus}/> : isHome ? <>
-          <SummaryHero stats={stats} orders={ledger.orders} settings={ledger.settings} onAdd={() => add()} onGoal={() => setModal({kind:'goal'})} feedbackId={feedbackId}/>
+        {receivables ? <ReceivablesView today={today} records={records} types={ledger.orderTypes} summary={summary} stats={stats} onAdd={addPending} onEdit={editOrder} onSettle={toggleStatus} onDelete={removeOrder}/> : calendar ? <CalendarView today={today} records={records} types={ledger.orderTypes} onAdd={add} onEdit={editOrder} onDelete={removeOrder} onToggle={toggleStatus}/> : isHome ? <>
+          <SummaryHero stats={stats} orders={ledger.orders} settings={ledger.settings} onAdd={() => add()} onGoal={() => setModal({kind:'goal'})} feedbackId={feedbackId} onAddPending={() => addPending()} onReceivables={openReceivables} summary={summary}/>
+          <ReceivablesPreview today={today} types={ledger.orderTypes} summary={summary} onAdd={() => addPending()} onOpen={openReceivables} onEdit={editOrder} onSettle={toggleStatus}/>
           <TypeGrid types={activeTypes} stats={stats} onOpen={id => goto(typeRoute(id))} onEdit={t => setModal({kind: 'type', type: t})} onAddOrder={add} onAddType={() => setModal({kind: 'type'})}/>
           {trend}
           <div className="overview-panels"><RecentPanel orders={inPeriod} types={ledger.orderTypes} onAll={() => goto(ordersView)} onEdit={editOrder} onDemo={() => void demo()} busy={busyDemo} demoAvailable={records.length === 0 && activeTypes.length > 0}/>
@@ -228,7 +244,7 @@ export default function App() {
         </> : <>
           {type && <DetailCards stats={stats} type={type}/>}
           {type&&trend}
-          <RecordList key={route+(dayFilter?.route===route?dayFilter.tick:'')} searchInput={searchInput} initialDate={dayFilter?.route===route?dayFilter.date:undefined} records={type ? records.filter(o => o.typeId === type.id) : records} types={ledger.orderTypes} range={stats.range} today={today} onAdd={d => add(type?.id, d)} onEdit={editOrder} onDelete={o => void removeOrder(o)} onToggle={o => void toggleStatus(o)}/>
+          <RecordList key={route+(dayFilter?.route===route?dayFilter.tick:'')} searchInput={searchInput} initialDate={dayFilter?.route===route?dayFilter.date:undefined} records={type ? records.filter(o => o.typeId === type.id) : records} types={ledger.orderTypes} range={stats.range} today={today} onAdd={d => add(type?.id, d)} onAddPending={() => addPending(type?.id)} onEdit={editOrder} onDelete={o => void removeOrder(o)} onToggle={o => void toggleStatus(o)}/>
         </>}
       </main>
     </div>
@@ -239,14 +255,14 @@ export default function App() {
     {syncOpen&&<SyncModal account={account} onClose={()=>openSync(false)}/>}
     {modal?.kind === 'goal' && <GoalModal settings={ledger.settings} onClose={() => setModal(null)} onSave={saveGoal}/>}
     {modal?.kind === 'shortcuts' && <ShortcutCard onClose={() => setModal(null)}/>}
-    {modal?.kind === 'order' && <OrderModal key={modal.order ? 'edit-' + modal.order.id : 'new'} orderTypes={ledger.orderTypes} templates={ledger.templates} orders={records} initialTypeId={modal.typeId} initialDate={modal.date} initialOrder={modal.initialOrder} order={modal.order} onClose={() => setModal(null)} onSave={saveOrder}
+    {modal?.kind === 'order' && <OrderModal key={modal.order ? 'edit-' + modal.order.id : 'new'} orderTypes={ledger.orderTypes} templates={ledger.templates} orders={records} initialTypeId={modal.typeId} initialDate={modal.date} initialOrder={modal.initialOrder} initialPending={modal.initialPending} order={modal.order} onClose={() => setModal(null)} onSave={saveOrder}
       onCopy={initialOrder => setModal({ kind: 'order', initialOrder })}
       onSaveTemplate={async (input, id) => { applyLedger(await db.saveTemplate(input, id)) }}
       onDeleteTemplate={async id => { applyLedger(await db.deleteTemplate(id)) }}/>}
     {modal?.kind === 'type' && <TypeModal type={modal.type} orderTypes={activeTypes} onClose={() => setModal(null)} onSave={saveType} onDelete={modal.type ? () => removeType(modal.type!) : undefined}/>}
     <div className="toasts" aria-live="polite">{notices.map(n => <div key={n.id} className={'toast' + (n.error ? ' error' : '')}>{n.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{n.message}</span>{n.undo && <button onClick={() => {
       setNotices(items => items.filter(item => item.id !== n.id))
-      void n.undo?.().then(() => notify('已撤销删除')).catch(e => notify(errorText(e), undefined, true))
+      void n.undo?.().then(() => notify('操作已撤销')).catch(e => notify(errorText(e), undefined, true))
     }}>撤销</button>}</div>)}</div>
   </div>
 }

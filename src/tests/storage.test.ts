@@ -24,6 +24,19 @@ afterEach(() => vi.unstubAllGlobals())
 const input: OrderInput = { typeId: 'type-ppt', date: '2024-02-29', amountCents: 1999, title: '封面', client: '', note: '', status: 'paid' }
 
 describe('本地降级存储', () => {
+  it('保存、修改、清除预计收款日，输入非法日期时整笔回滚', async () => {
+    const scheduled = await db.saveOrder({...input, status:'pending', expectedPayDate:'2024-03-07'})
+    const order = scheduled.orders[0]
+    expect((await db.loadLedger()).orders[0].expectedPayDate).toBe('2024-03-07')
+    await expect(db.saveOrder({...input, expectedPayDate:'2024-02-30'}, order.id)).rejects.toThrow()
+    await expect(db.applyRemoteChanges({orders:[{...order, expectedPayDate:''}],settings:[],orderTypes:[]})).rejects.toThrow()
+    expect(await db.loadLedger()).toEqual(scheduled)
+    const { expectedPayDate, ...legacy } = order
+    const backup = {...scheduled, schemaVersion:2, exportedAt:order.createdAt, orders:[{...legacy,updatedAt:'2099-01-01T00:00:00.000Z', title:'旧备份更新'}]}
+    const merged = await db.importBackupSnapshot(JSON.stringify(backup))
+    expect(merged.orders[0]).toMatchObject({title:'旧备份更新', expectedPayDate})
+    expect((await db.saveOrder({...input, expectedPayDate:null}, order.id)).orders[0].expectedPayDate).toBeNull()
+  })
   it('重放旧版 localStorage 日志，原账目、偏好与模板原子写入均可持久化', async () => {
     const seed = await db.loadLedger()
     const { templates, ...old } = seed
@@ -118,9 +131,9 @@ describe('本地降级存储', () => {
   })
 
   it('复制为今日新单生成可修改的已收款草稿，保存后两笔订单各自独立', async () => {
-    const [original] = (await db.saveOrder({ ...input, status: 'pending', client: '晴空', note: '交付源文件' })).orders
+    const [original] = (await db.saveOrder({ ...input, status: 'pending', expectedPayDate:'2024-03-07', client: '晴空', note: '交付源文件' })).orders
     const draft = copyOrderForToday(original)
-    expect(draft).toEqual({ ...input, date: getTodayDateString(), status: 'paid', client: original.client, note: original.note })
+    expect(draft).toEqual({ ...input, date: getTodayDateString(), status: 'paid', expectedPayDate:null, client: original.client, note: original.note })
     expect((await db.loadLedger()).orders).toEqual([original])
     await db.saveOrder({ ...draft, amountCents: 2500 })
     const { orders } = await db.loadLedger()

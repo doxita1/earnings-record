@@ -5,7 +5,7 @@ import { createReadStream, existsSync, statSync, realpathSync, mkdirSync } from 
 import { networkInterfaces } from 'node:os'
 import path from 'node:path'
 import { wins } from './winner.mjs'
-import { text, integer, valid, withGoal } from './validation.mjs'
+import { text, integer, valid, withGoal, withExpectedPayDate } from './validation.mjs'
 
 const legacyStores = ['orderTypes', 'orders', 'settings']
 const now = () => new Date().toISOString()
@@ -80,7 +80,7 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
         res.setHeader('Content-Type',mime[path.extname(file)] ?? 'application/octet-stream');createReadStream(file).on('error',()=>res.destroy()).pipe(res);return
       }
       res.setHeader('Cache-Control','no-store')
-      if (route === '/api/health' && req.method === 'GET') return send(200,{ok:true,service:'miku-ledger-sync',version:'1.1.0',serverTime:now()})
+      if (route === '/api/health' && req.method === 'GET') return send(200,{ok:true,service:'miku-ledger-sync',version:'1.2.0',serverTime:now()})
       if (req.method === 'POST' && ['/api/auth/login', '/api/auth/register', '/api/auth/logout', '/api/auth/password'].includes(route)) {
         pruneSessions.run(now())
       }
@@ -120,7 +120,7 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
         return send(200, {ok:true})
       }
       if(route!=='/api/sync'||req.method!=='POST') fail(404,'未找到接口')
-      const {sinceSeq,changes}=await body(req)
+      const {sinceSeq,changes,syncVersion}=await body(req)
       const supportsTemplates = changes != null && Object.hasOwn(changes,'templates')
       const stores = supportsTemplates ? [...legacyStores,'templates'] : legacyStores
       if(!integer(sinceSeq)||!stores.every(store=>Array.isArray(changes?.[store]) && changes[store].every(entity=>valid(store,entity)))) fail(400,'同步记录格式不正确')
@@ -130,9 +130,16 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
         const find=db.prepare('SELECT payload_json FROM sync_entities WHERE user_id=? AND store_name=? AND entity_id=?'), next=db.prepare('UPDATE seq_counter SET seq=seq+1 RETURNING seq'), put=db.prepare('INSERT OR REPLACE INTO sync_entities VALUES(?,?,?,?,?,?,?)')
         for(const store of stores) for(const incoming of changes[store]) {
           const row=find.get(user.id,store,incoming.id)
-          const current = row && JSON.parse(row.payload_json)
-          const entity = store === 'settings' ? withGoal(incoming, current) : incoming
-          if(!wins(entity, current && store === 'settings' ? withGoal(current) : current)) continue
+          let current = row && JSON.parse(row.payload_json)
+          let entity = incoming
+          if (store === 'settings') {
+            entity = withGoal(incoming, current)
+            if (current) current = withGoal(current)
+          } else if (store === 'orders') {
+            entity = withExpectedPayDate(incoming, current)
+            if (current) current = withExpectedPayDate(current)
+          }
+          if(!wins(entity, current)) continue
           put.run(user.id,store,entity.id,JSON.stringify(entity),entity.updatedAt,entity.deletedAt,next.get().seq);acceptedCount++
         }
         const serverSeq=db.prepare('SELECT seq FROM seq_counter').get().seq
@@ -140,6 +147,10 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
         for(const row of db.prepare('SELECT * FROM sync_entities WHERE user_id=? AND server_seq>? ORDER BY server_seq').iterate(user.id,sinceSeq>serverSeq?0:sinceSeq)) {
           if (!stores.includes(row.store_name)) continue
           let value = JSON.parse(row.payload_json)
+          if (row.store_name === 'orders') {
+            if (syncVersion >= 3) value = withExpectedPayDate(value)
+            else delete value.expectedPayDate
+          }
           if (row.store_name === 'settings') {
             if (supportsTemplates) value = withGoal(value)
             else { delete value.goalCents; delete value.goalScope }

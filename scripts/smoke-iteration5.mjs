@@ -61,8 +61,8 @@ async function record(page, { type, date, amount, title, client, note, pending }
   await dialog.getByLabel('简短标题').fill(title)
   if (client) await dialog.getByLabel('客户名称').fill(client)
   if (note) await dialog.getByLabel('备注').fill(note)
-  if (pending) await button(dialog, '待结算').click()
-  await button(dialog, '保存记录').click()
+  if (pending) await button(dialog, '待收款（预收）').click()
+  await button(dialog, pending ? '保存待收' : '保存记录').click()
   await dialog.waitFor({ state: 'hidden' })
 }
 
@@ -163,7 +163,7 @@ async function exercise(browser, mobile, theme, themeId) {
     await page.reload()
     await source.getByTitle('编辑记录').waitFor()
     assert.equal(await page.locator('.record-row').count(), 2)
-    assert.match(await source.innerText(), /待结算/)
+    assert.match(await source.innerText(), /确认到账/)
     assert.match(await page.locator('.record-row').filter({ hasText: '追加提案' }).innerText(), /已收款/)
     await verifyLayout(page)
 

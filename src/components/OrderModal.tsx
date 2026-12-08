@@ -3,6 +3,7 @@ import { Bookmark, Check, Copy, Pencil, PenLine, Trash2 } from 'lucide-react'
 import { getTodayDateString, shiftDateString } from '../domain/dateUtils'
 import { formatCentsShort, parseYuanToCents } from '../domain/moneyUtils'
 import { copyOrderForToday } from '../domain/orderDraft'
+import { getQuickExpectedDates } from '../domain/receivables'
 import type { OrderInput, OrderRecord, OrderTemplate, OrderType, TemplateInput } from '../domain/types'
 import { Modal, useModalAction } from './Modal'
 import { entryDraft, OrderFields, type EntryDraft } from './OrderFields'
@@ -12,6 +13,7 @@ interface OrderModalProps {
   templates: readonly OrderTemplate[]
   orders: readonly OrderRecord[]
   initialTypeId?: string
+  initialPending?: boolean
   initialDate?: string
   initialOrder?: OrderInput
   order?: OrderRecord
@@ -38,11 +40,18 @@ function frequentClients(orders: readonly OrderRecord[]): string[] {
   ).slice(0, 5).map(([name]) => name)
 }
 
-export function OrderModal({ orderTypes, templates, orders, initialTypeId, initialDate, initialOrder, order,
+export function OrderModal({ orderTypes, templates, orders, initialTypeId, initialPending, initialDate, initialOrder, order,
   onCopy, onSaveTemplate, onDeleteTemplate, onSave, onClose }: OrderModalProps) {
   const [view, setView] = useState<'order' | 'manage' | 'edit'>('order')
   const types = orderTypes.filter(type => !type.deletedAt || (view === 'order' && type.id === order?.typeId))
-  const [draft, setDraft] = useState(() => entryDraft(order ?? initialOrder, types.find(type => type.id === initialTypeId)?.id ?? types[0]?.id))
+  const [draft, setDraft] = useState(() => {
+    const initial = entryDraft(order ?? initialOrder, types.find(type => type.id === initialTypeId)?.id ?? types[0]?.id)
+    if (initialPending && !order && !initialOrder) {
+      initial.status = 'pending'
+      initial.expectedPayDate = getQuickExpectedDates(getTodayDateString()).week
+    }
+    return initial
+  })
   const [date, setDate] = useState(() => order?.date ?? initialOrder?.date ?? initialDate ?? getTodayDateString())
   const [expanded, setExpanded] = useState(false)
   const [saveAsTemplate, setSaveAsTemplate] = useState(false)
@@ -81,7 +90,7 @@ export function OrderModal({ orderTypes, templates, orders, initialTypeId, initi
   }
 
   function useTemplate(template: OrderTemplate) {
-    setDraft(entryDraft(template))
+    setDraft({ ...entryDraft(template), expectedPayDate: template.status === 'pending' ? getQuickExpectedDates(getTodayDateString()).week : null })
     setApplied(template.id)
     setError('')
   }
@@ -110,13 +119,13 @@ export function OrderModal({ orderTypes, templates, orders, initialTypeId, initi
         show('manage')
       } else {
         if (!date) throw new Error('请选择接单日期')
-        await onSave({ ...values, date: shiftDateString(date, 0) }, !order && saveAsTemplate ? name?.trim() || fallbackName : undefined)
+        await onSave({ ...values, date: shiftDateString(date, 0), expectedPayDate: current.expectedPayDate }, !order && saveAsTemplate ? name?.trim() || fallbackName : undefined)
       }
     })
   }
 
   const editingTemplate = view === 'edit' ? editing : undefined
-  const heading = view === 'manage' ? '管理模板' : editingTemplate ? '编辑模板' : order ? '编辑接单记录' : '记一笔'
+  const heading = view === 'manage' ? '管理模板' : editingTemplate ? '编辑模板' : order ? '编辑接单记录' : draft.status === 'pending' ? '记一笔待收' : '记一笔'
 
   return <Modal title={heading} mark={view === 'order' ? <PenLine size={20} /> : <Bookmark size={20} />}
     busy={busy} onClose={onClose}>
@@ -192,7 +201,7 @@ export function OrderModal({ orderTypes, templates, orders, initialTypeId, initi
           <button type="button" className="lm-secondary" disabled={busy}
             onClick={editingTemplate ? () => show('manage') : onClose}>取消</button>
           <button type="submit" className="lm-primary" disabled={busy || !types.length}>
-            <Check size={17} aria-hidden="true" />{busy ? '正在保存…' : editingTemplate ? '保存模板' : order ? '保存修改' : '保存记录'}
+            <Check size={17} aria-hidden="true" />{busy ? '正在保存…' : editingTemplate ? '保存模板' : order ? '保存修改' : draft.status === 'pending' ? '保存待收' : '保存记录'}
           </button>
         </div>
       </div>

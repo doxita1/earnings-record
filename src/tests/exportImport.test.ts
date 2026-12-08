@@ -4,11 +4,24 @@ import type { LedgerSnapshot } from '../domain/types'
 const stamps={createdAt:'2024-02-01T00:00:00.000Z',updatedAt:'2024-02-02T00:00:00.000Z',deletedAt:null}
 const ledger:LedgerSnapshot={
   orderTypes:[{...stamps,id:'type-ppt',name:'演示',icon:'x',color:'#abcdef',sortOrder:0}],
-  orders:[{...stamps,id:'record',typeId:'type-ppt',title:'逗,引"号\n换行',note:'',client:'',amountCents:301,date:'2024-02-29',status:'pending'}],
+  orders:[{...stamps,id:'record',typeId:'type-ppt',title:'逗,引"号\n换行',note:'',client:'',amountCents:301,date:'2024-02-29',expectedPayDate:'2024-03-07',status:'pending'}],
   templates:[{...stamps,id:'tpl',name:'精修',typeId:'type-ppt',title:'提案',note:'',client:'设计社',amountCents:50000,status:'paid',sortOrder:0}],
   settings:{...stamps,id:'preferences',theme:'minimal',recentDays:30,goalScope:'month',goalCents:600000},
 }
 it('完整备份往返保留实体与偏好',()=>expect(parseBackup(exportBackup(ledger))).toEqual(ledger))
+it('CSV 含预计收款日，旧版 JSON 行补全 null', () => {
+  const csv = exportCsv(ledger)
+  expect(csv.split('\r\n')[0]).toContain('"预计收款日期"')
+  expect(csv).toContain('"2024-03-07"')
+  const old = JSON.parse(exportBackup(ledger))
+  delete old.orders[0].expectedPayDate
+  expect(parseBackup(JSON.stringify(old)).orders).toEqual([{...ledger.orders[0], expectedPayDate:null}])
+})
+it.each(['2023-02-29', '2024-2-29', '0000-12-12', '', 42])('拒绝无效备份预计日 %j', value => {
+  const backup = JSON.parse(exportBackup(ledger))
+  backup.orders[0].expectedPayDate = value
+  expect(() => parseBackup(JSON.stringify(backup))).toThrow()
+})
 it('v0.3.0 的 schemaVersion 1 备份可补全模板与目标', () => {
   const old = JSON.parse(exportBackup(ledger))
   old.schemaVersion = 1

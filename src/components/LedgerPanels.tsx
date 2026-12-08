@@ -4,6 +4,8 @@ import { computeGoalProgress, type GoalSettings } from '../domain/goal'
 import { formatCents, formatCentsShort } from '../domain/moneyUtils'
 import type { OrderRecord, OrderType } from '../domain/types'
 import type { computeRecentWindowStats } from '../domain/stats'
+import type { computeReceivablesSummary } from '../domain/receivables'
+import '../themes/receivables-components.css'
 import { HeadsetArt, Equalizer } from './Brand'
 import { TypeIcon } from './TypeIcon'
 
@@ -23,9 +25,12 @@ interface HeroProps {
   feedbackId: number
   onGoal: () => void
   onAdd: () => void
+  onAddPending: () => void
+  onReceivables: () => void
+  summary: ReturnType<typeof computeReceivablesSummary>
 }
 
-export function SummaryHero({ stats, settings, orders, feedbackId, onGoal, onAdd }: HeroProps) {
+export function SummaryHero({ stats, settings, orders, feedbackId, onGoal, onAdd, onAddPending, onReceivables, summary }: HeroProps) {
   const goal = useMemo(() => computeGoalProgress(settings, stats, orders), [settings, stats, orders])
   const reached = goal?.reached ?? false
   const previous = useRef({ feedbackId, reached })
@@ -43,14 +48,20 @@ export function SummaryHero({ stats, settings, orders, feedbackId, onGoal, onAdd
       <div className="hero-main">
         <div className="hero-label"><Wallet size={17}/>最近 {stats.range.days} 天 · 全部接单总收入</div>
         <div className="hero-value"><Money cents={stats.allTypesTotalCents}/></div>
-        <button className="hero-add" onClick={onAdd}><Plus size={17} strokeWidth={2.6}/>记一笔</button>
+        <div className="order-entry-actions">
+          <button className="hero-add" onClick={onAdd}><Plus size={17} strokeWidth={2.6}/>记一笔</button>
+          <button className="hero-pending-add" onClick={onAddPending}><Plus size={17}/>记待收</button>
+        </div>
       </div>
     </div>
     <div className={'hero-metrics' + (goal ? '' : ' without-goal')}>
       <div><span><ReceiptText/>总单数</span><strong>{stats.allTypesOrderCount}<small> 单</small></strong></div>
       <div><span><Waves/>日均收入</span><strong><Money cents={stats.allTypesDailyAverageCents}/></strong></div>
       <div><span><i className="dot paid"/>已收款</span><strong><Money cents={stats.paidCents}/></strong></div>
-      <div><span><i className="dot pending"/>待结算</span><strong><Money cents={stats.pendingCents}/></strong></div>
+      <div className="pending-metric"><button onClick={onReceivables} title="查看全部待收款">
+        <span><i className="dot pending"/>待收款<ArrowRight size={13}/></span><strong><Money cents={stats.pendingCents}/></strong>
+        {summary.totalPendingCents > stats.pendingCents && <small>全部待收 <Money cents={summary.totalPendingCents}/></small>}
+      </button></div>
       {!goal && <button className="goal-setup" onClick={onGoal}><Target size={14}/>设定阶段目标</button>}
     </div>
     {goal && <button className="hero-goal" onClick={onGoal} title="修改阶段目标">
@@ -103,7 +114,7 @@ export function RecentPanel({ orders, types, onAll, onEdit, onDemo, demoAvailabl
       const type = types.find(t => t.id === order.typeId)
       return <button key={order.id} className="preview-row" onClick={() => onEdit(order)}><TypeBadge type={type} small/>
         <span className="preview-name"><strong>{order.title || type?.name || '接单记录'}</strong><small>{order.date}{order.client && ' · ' + order.client}</small></span>
-        <span className={'status-mini ' + order.status}>{order.status === 'paid' ? '已收款' : '待结算'}</span><b><Money cents={order.amountCents}/></b>
+        <span className={'status-mini ' + order.status}>{order.status === 'paid' ? '已收款' : '待收款'}</span><b><Money cents={order.amountCents}/></b>
       </button>
     })}</div> : <div className="empty-preview">
       <div className="empty-illustration" aria-hidden="true"><span/><ReceiptText size={33} strokeWidth={1.35}/><i><Plus size={12}/></i></div>
@@ -136,9 +147,18 @@ export function DetailCards({type, stats}: {type: OrderType; stats: Stats}) {
   return <div className="detail-kpis">
     <section className="detail-primary" style={typeStyle(type.color)}><div className="detail-kpi-label"><ArrowDownLeft size={18}/>最近 {stats.range.days} 天 · {type.name}收入</div>
       <strong><Money cents={stats.selectedTypeTotalCents}/></strong><div className="detail-foot"><span>{stats.selectedTypeOrderCount} 单</span><span>单均 ¥{formatCentsShort(stats.selectedTypeAverageCents)}</span><b>占比 {percentage(stats.selectedTypeSharePercent)}</b></div>
+      <IncomeSplit paid={stats.selectedTypePaidCents} pending={stats.selectedTypePendingCents}/>
     </section><section className="detail-secondary"><div className="detail-kpi-label"><Banknote size={18}/>同期 {stats.range.days} 天 · 全部类型收入</div>
       <strong><Money cents={stats.allTypesTotalCents}/></strong><div className="compare-meter"><i style={{width: percentage(stats.selectedTypeSharePercent), background: type.color}}/></div>
-      <div className="compare-legend"><span>全部 {stats.allTypesOrderCount} 单</span><span>本类占 {percentage(stats.selectedTypeSharePercent)}</span></div></section>
+      <div className="compare-legend"><span>全部 {stats.allTypesOrderCount} 单</span><span>本类占 {percentage(stats.selectedTypeSharePercent)}</span></div>
+      <IncomeSplit paid={stats.paidCents} pending={stats.pendingCents}/></section>
+  </div>
+}
+
+function IncomeSplit({paid, pending}: {paid: number; pending: number}) {
+  return <div className="detail-income-split">
+    <span>已收 <b><Money cents={paid}/></b></span>
+    <span>待收 <b><Money cents={pending}/></b></span>
   </div>
 }
 

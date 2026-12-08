@@ -5,7 +5,7 @@ import type { LedgerSnapshot, OrderRecord } from '../domain/types'
 const epoch = '1970-01-01T00:00:00.000Z'
 const later = '2026-01-01T00:00:00.000Z'
 const base = { id: 'local', createdAt: epoch, updatedAt: epoch, deletedAt: null }
-const order: OrderRecord = { ...base, typeId: 'type-ppt', title: '', note: '', client: '', status: 'paid', date: '2026-01-01', amountCents: 100 }
+const order: OrderRecord = { ...base, typeId: 'type-ppt', title: '', note: '', client: '', status: 'paid', date: '2026-01-01', amountCents: 100, expectedPayDate: null }
 describe('账本合并', () => {
   it('较新编辑胜出，相同时间的冲突不依赖设备顺序', () => {
     const edited = { ...order, title: '编辑', updatedAt: later }

@@ -2,7 +2,7 @@ import { getRecentDaysRange, getTodayDateString, shiftDateString } from '../doma
 import { addCents } from '../domain/moneyUtils'
 import { readBackup } from '../domain/exportImport'
 import { mergeLedgerSnapshots, type IncomingChanges } from '../domain/syncMerge'
-import { valid, withGoal } from '../../server/validation.mjs'
+import { valid, withGoal, withExpectedPayDate } from '../../server/validation.mjs'
 import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderInput, OrderRecord, OrderStatus, OrderTemplate, OrderType, SettingsPatch, TemplateInput, TypeInput } from '../domain/types'
 
 const databaseName = 'miku-ledger'
@@ -258,9 +258,13 @@ async function accessState(change?: Mutation): Promise<LocalState> {
   }
 }
 
-async function access(change?: Mutation) { return (await accessState(change)).snapshot }
+async function access(change?: Mutation) {
+  const { snapshot } = await accessState(change)
+  return { ...snapshot, orders: snapshot.orders.map(order => withExpectedPayDate(order)) }
+}
 
 export function loadLedger(): Promise<LedgerSnapshot> { return access() }
+// Keep missing legacy fields absent on the wire. Only an explicit null clears a remote due date.
 export function loadLedgerForSync() { return accessState() }
 
 export function importBackupSnapshot(snapshot: LedgerSnapshot | string) {
@@ -271,7 +275,7 @@ export function applyRemoteChanges(changes: IncomingChanges) { return mergeChang
 
 function mergeChanges(changes: IncomingChanges | LedgerSnapshot | string) {
   return access((local, hasGoal) => {
-    const source = typeof changes === 'string' ? readBackup(changes, local.settings) : {snapshot:changes, hasGoal:undefined}
+    const source = typeof changes === 'string' ? readBackup(changes, local.settings, local.orders) : {snapshot:changes, hasGoal:undefined}
     const incoming = source.snapshot
     const settings = Array.isArray(incoming.settings) ? incoming.settings : [incoming.settings]
     const incomingHasGoal = source.hasGoal ?? settings.some(item => item.goalCents !== undefined || item.goalScope !== undefined)
@@ -292,13 +296,13 @@ export interface SyncState {
   serverUrl: string; token: string; user: { id: string; username: string; displayName: string } | null
   lastServerSeq: number; lastSyncedAt: string | null; pendingSince: string | null
 }
-export const emptySync: SyncState = { syncVersion: 2, serverUrl: '', token: '', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
+export const emptySync: SyncState = { syncVersion: 3, serverUrl: '', token: '', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
 export const syncKey = 'miku-ledger.sync.v2'
 export function loadSyncState(): SyncState {
   try {
     const saved = JSON.parse(localStore()?.getItem(syncKey) ?? '{}')
     // Older clients advanced past changes to stores they could not read. Pull those once on upgrade.
-    return { ...emptySync, ...saved, syncVersion: 2, lastServerSeq: saved.syncVersion === 2 ? saved.lastServerSeq ?? 0 : 0 }
+    return { ...emptySync, ...saved, syncVersion: 3, lastServerSeq: saved.syncVersion === 3 ? saved.lastServerSeq ?? 0 : 0 }
   } catch { return { ...emptySync } }
 }
 export function saveSyncState(state: SyncState) { localStore()?.setItem(syncKey, JSON.stringify(state)) }
@@ -362,7 +366,7 @@ export function saveOrder(input: OrderInput, id?: string, templateName?: string)
     if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) throw new RangeError('收入金额必须大于零且精确到分')
     shiftDateString(input.date, 0)
     if (input.status !== 'paid' && input.status !== 'pending') throw new RangeError('请选择有效的收款状态')
-    const order = { ...input, ...timestamps(previous?.id ?? newId(), previous) }
+    const order = withExpectedPayDate({ ...input, ...timestamps(previous?.id ?? newId(), previous) }, previous)
     checkTotal(orders, order)
     if (templateName !== undefined) {
       const name = templateName.trim() || (input.title.trim() || type.name).slice(0, 64)
@@ -459,7 +463,7 @@ export function seedDemoOrders(): Promise<LedgerSnapshot> {
     ]
     return { orders: examples.map(({ type, ago, title, amountCents, client }, index) => ({
       ...timestamps(newId()), typeId: types[type % types.length]!.id, date: shiftDateString(today, -ago),
-      title, amountCents, client, note: '演示记录', status: index === 1 || index === 5 ? 'pending' : 'paid',
+      title, amountCents, client, note: '演示记录', status: index === 1 || index === 5 ? 'pending' : 'paid', expectedPayDate: null,
     })) }
   })
 }

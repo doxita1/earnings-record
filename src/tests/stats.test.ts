@@ -8,7 +8,7 @@ function type(id: string, archived = false): OrderType {
   return { ...timestamps, id, name: id, icon: 'code', color: '#39C5BB', sortOrder: 0, deletedAt: archived ? timestamps.updatedAt : null }
 }
 function order(id: string, typeId: string, amountCents: number, date: string, status: OrderStatus = 'paid'): OrderRecord {
-  return { ...timestamps, id, typeId, amountCents, date, status, title: '', note: '', client: '' }
+  return { ...timestamps, id, typeId, amountCents, date, status, expectedPayDate: null, title: '', note: '', client: '' }
 }
 const types = [type('A'), type('B'), type('C'), type('old', true)]
 const orders = [
@@ -24,10 +24,11 @@ describe('自定义时间窗的双维度统计', () => {
     expect(result).toMatchObject({
       range: { startDate: '2024-02-24', endDate: anchor, days: 7 }, allTypesTotalCents: 50000,
       paidCents: 40000, pendingCents: 10000, allTypesOrderCount: 4, allTypesDailyAverageCents: 7143,
+      selectedTypePaidCents: 15000, selectedTypePendingCents: 10000,
       selectedTypeTotalCents: 25000, selectedTypeOrderCount: 2, selectedTypeAverageCents: 12500, selectedTypeSharePercent: 50,
     })
-    expect(result.typeStats).toContainEqual({ typeId: 'B', totalCents: 20000, averageCents: 20000, orderCount: 1, sharePercent: 40 })
-    expect(result.typeStats).toContainEqual({ typeId: 'C', totalCents: 0, averageCents: 0, orderCount: 0, sharePercent: 0 })
+    expect(result.typeStats).toContainEqual({ typeId: 'B', totalCents: 20000, paidCents:20000, pendingCents:0, averageCents: 20000, orderCount: 1, sharePercent: 40 })
+    expect(result.typeStats).toContainEqual({ typeId: 'C', totalCents: 0, paidCents:0, pendingCents:0, averageCents: 0, orderCount: 0, sharePercent: 0 })
     expect(result.typeStats.find(item => item.typeId === 'old')?.sharePercent).toBe(10)
   })
 

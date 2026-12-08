@@ -1,0 +1,104 @@
+:root {
+  --due-ink: #855014;
+  --due-tint: #fff2da;
+}
+:root[data-theme="miku-dark"] { --due-ink: #f1cd93; --due-tint: #403524; }
+:root[data-theme="minimal"] { --due-ink: #70583b; --due-tint: #f2ebdf; }
+.receivable-count {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 20px;
+  background: var(--due-tint);
+  color: var(--due-ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.receivables-preview { margin-top: 18px; }
+.receivable-heading, .receivable-toolbar, .receivable-actions, .receivable-edit strong,
+.receivables-view h2, .receivable-heading h2, .receivable-settle, .receivable-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.receivable-heading, .receivable-toolbar {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.receivable-heading { padding: 14px 20px; }
+.receivable-heading h2, .receivables-view h2 { font-size: 16px; }
+.receivable-heading h2 svg, .receivable-income h2 svg { color: var(--accent-ink); }
+.receivable-heading p, .receivable-empty, .receivable-toolbar label, .receivable-edit small,
+.receivable-income p, .income-share { color: var(--muted); font-size: 13px; }
+.receivable-heading p { margin-top: 4px; }
+.receivable-heading p b { color: var(--text); }
+.receivable-actions button, .receivable-scope button, .receivable-toolbar select, .receivable-edit {
+  min-height: 44px;
+  min-width: 44px;
+}
+.receivable-add, .receivable-settle {
+  justify-content: center;
+  padding-inline: 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+.receivable-add:hover, .receivable-settle:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.receivable-row {
+  display: grid;
+  grid-template-columns: minmax(100px,1fr) auto minmax(105px, auto) auto;
+  align-items: center;
+  column-gap: 18px;
+  padding: 7px 20px;
+  border-top: 1px solid var(--border);
+}
+.receivable-edit { display: grid; align-content: center; gap: 2px; text-align: left; min-width: 0; }
+.receivable-edit strong { font-size: 14px; overflow-wrap: anywhere; }
+.receivable-edit strong svg { opacity: .4; }
+.receivable-edit small { overflow-wrap: anywhere; font-size: 12px; }
+.receivable-due { justify-self: start; font-size: 12px; background: var(--surface-soft); color: var(--muted); padding: 3px 8px; border-radius: 6px; }
+.receivable-due.overdue { background: color-mix(in srgb,var(--danger) 11%,var(--surface)); color: var(--danger); }
+.receivable-due.today, .receivable-due.soon { background: var(--due-tint); color: var(--due-ink); }
+.receivable-amount { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.receivable-empty { border-top: 1px solid var(--border); padding: 14px 20px; }
+.receivable-toolbar { margin-bottom: 14px; }
+.receivable-toolbar label { display: flex; align-items: center; gap: 10px; }
+.receivable-toolbar select { max-width: 48vw; padding: 5px 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; }
+.receivable-kpis { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; margin-bottom: 20px; }
+.receivable-kpis section { display: flex; flex-direction: column; align-items: flex-start; padding: 20px 24px; }
+.receivable-kpis section > strong { font-size: clamp(25px, 3vw, 42px); letter-spacing: -.045em; margin: 8px 0 2px; line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; }
+.receivable-kpis p { font-size: 13px; }
+.panel.receivable-balance { background: linear-gradient(110deg,var(--hero-left),var(--hero-right)); color: white; border-color: transparent; }
+.receivable-balance h2 svg { color: var(--hero-bright); }
+.receivable-reminders { display: flex; gap: 6px 16px; flex-wrap: wrap; margin-top: auto; padding-top: 14px; border-top: 1px solid #ffffff40; width: 100%; font-size: 12px; }
+.income-share { display: flex; align-items: center; gap: 10px; width: 100%; margin-block: 8px; font-size: 12px; }
+.income-share progress { flex: 1; width: 20px; height: 5px; border: 0; border-radius: 4px; accent-color: var(--due-ink); overflow: hidden; }
+.income-share progress::-webkit-progress-bar { background: var(--surface-soft); }
+.income-share progress::-webkit-progress-value { background: var(--due-ink); }
+.receivable-scope { display: inline-flex; align-items: stretch; border-radius: 8px; background: var(--surface-soft); max-width: 100%; }
+.receivable-scope button { padding-inline: 12px; font-size: 12px; border-radius: 8px; }
+.receivable-scope button[aria-pressed=true] { color: var(--accent-ink); background: var(--accent-soft); font-weight: 700; }
+.receivable-group > header { display: flex; align-items: center; gap: 9px; padding: 7px 20px; background: var(--surface-soft); color: var(--muted); font-size: 12px; }
+.receivable-group header h3 { font-size: 13px; color: var(--text); }
+.receivable-group.overdue header h3 { color: var(--danger); }
+.receivable-group.today header h3 { color: var(--due-ink); }
+@media (max-width: 760px) {
+  .receivable-heading { padding: 10px 12px; gap: 4px; }
+  .receivable-heading h2 { font-size: 14px; gap: 4px; }
+  .receivable-heading .receivable-actions { gap: 6px; }
+  .receivable-heading .receivable-add { padding-inline: 8px; }
+  .receivable-row { grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; padding: 8px 12px; }
+  .receivable-edit { grid-column: 1; grid-row: 1; }
+  .receivable-amount { grid-column: 2; grid-row: 1; max-width: 37vw; }
+  .receivable-row .receivable-actions { justify-self: end; gap: 2px; }
+  .receivable-due { grid-column: 1; }
+  .receivable-kpis { gap: 8px; }
+  .receivable-kpis section { padding: 13px 12px; }
+  .receivable-kpis h2 { font-size: 14px; gap: 5px; }
+  .receivable-kpis h2 svg { width: 15px; }
+  .receivable-scope { width: 100%; }
+  .receivable-scope button { flex: 1; padding-inline: 3px; }
+  .receivable-reminders { gap: 3px 9px; }
+  .receivable-group > header, .receivable-empty { padding-inline: 12px; }
+}

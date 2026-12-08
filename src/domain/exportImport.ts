@@ -1,4 +1,4 @@
-import { valid, iso, withGoal } from '../../server/validation.mjs'
+import { valid, iso, withGoal, withExpectedPayDate } from '../../server/validation.mjs'
 import { getRecentDaysRange, isDateInRange, type RecentDaysRange } from './dateUtils'
 import { formatCents, addCents } from './moneyUtils'
 import type { LedgerSnapshot } from './types'
@@ -9,22 +9,22 @@ export function exportCsv(snapshot: LedgerSnapshot, range?: RecentDaysRange, typ
     (!typeId || order.typeId === typeId) && (!range || isDateInRange(order.date, range)))
   orders.sort((left, right) => right.date.localeCompare(left.date))
   const rows = [
-    ['日期','接单类型','标题','客户','金额(元)','收款状态','备注','更新时间'],
+    ['日期','接单类型','标题','客户','金额(元)','收款状态','备注','更新时间','预计收款日期'],
     ...orders.map(order => [order.date, names.get(order.typeId) ?? '历史类型', order.title, order.client,
-      formatCents(order.amountCents).replaceAll(',', ''), order.status === 'paid' ? '已收款' : '待结算', order.note, order.updatedAt]),
+      formatCents(order.amountCents).replaceAll(',', ''), order.status === 'paid' ? '已收款' : '待结算', order.note, order.updatedAt, order.expectedPayDate ?? '']),
   ]
   return '\uFEFF' + rows.map(row => row.map(value => '"' + (/^[=+@\-\t\r]/.test(value) ? "'" : '') + value.replaceAll('"','""') + '"').join(',')).join('\r\n')
 }
 
 export function exportBackup({orderTypes, orders, templates, settings}: LedgerSnapshot) {
-  return JSON.stringify({schemaVersion:2, exportedAt:new Date().toISOString(), orderTypes, orders, templates, settings},null,2)
+  return JSON.stringify({schemaVersion:2, exportedAt:new Date().toISOString(), orderTypes, orders:orders.map(order => withExpectedPayDate(order)), templates, settings},null,2)
 }
 
 export function parseBackup(text: string, currentSettings?: LedgerSnapshot['settings']): LedgerSnapshot {
   return readBackup(text, currentSettings).snapshot
 }
 
-export function readBackup(text: string, currentSettings?: LedgerSnapshot['settings']) {
+export function readBackup(text: string, currentSettings?: LedgerSnapshot['settings'], currentOrders: LedgerSnapshot['orders'] = []) {
   let data
   try { data = JSON.parse(text) } catch { throw new Error('文件不是有效的 JSON') }
   if (![1,2].includes(data?.schemaVersion) || !iso(data.exportedAt) || !Array.isArray(data.orders) || !Array.isArray(data.orderTypes)) throw new Error('备份版本或账本结构不正确')
@@ -40,7 +40,9 @@ export function readBackup(text: string, currentSettings?: LedgerSnapshot['setti
   }
   if (!valid('settings',data.settings)) throw new Error('备份偏好设置无效')
   getRecentDaysRange(data.settings.recentDays)
-  const snapshot: LedgerSnapshot = {orders:data.orders,orderTypes:data.orderTypes,templates:data.templates,settings:withGoal(data.settings, currentSettings)}
+  const byId = new Map(currentOrders.map(order => [order.id, order]))
+  const orders = (data.orders as LedgerSnapshot['orders']).map(order => withExpectedPayDate(order, byId.get(order.id)))
+  const snapshot: LedgerSnapshot = {orders,orderTypes:data.orderTypes,templates:data.templates,settings:withGoal(data.settings, currentSettings)}
   const types = new Set(snapshot.orderTypes.map(type=>type.id))
   if (snapshot.orders.some(order=>!types.has(order.typeId))) throw new Error('记录引用了不存在的类型')
   if (snapshot.templates.some(template=>!types.has(template.typeId))) throw new Error('模板引用了不存在的类型')
