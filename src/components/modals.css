@@ -160,6 +160,7 @@ textarea.lm-input { resize: vertical; }
 .lm-delete-confirm button { min-width: 44px; padding-inline: 6px; }
 .lm-confirm-delete { color: var(--danger); }
 .lm-order-actions { flex-wrap: wrap; }
+.lm-order-actions .lm-copy { margin-inline-end: auto; padding-inline: 4px; background: transparent; color: var(--lm-action); font-size: 13px; }
 @media (max-width: 560px) {
   .lm-order-actions { gap: 6px; }
   .lm-order-actions button { padding-inline: 12px; }

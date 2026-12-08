@@ -2,7 +2,7 @@
 import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import { getTodayDateString, shiftDateString } from '../domain/dateUtils'
 import { addCents, formatCentsShort, parseYuanToCents } from '../domain/moneyUtils'
-import type { OrderInput, OrderRecord, OrderTemplate, OrderType } from '../domain/types'
+import type { OrderInput, OrderType } from '../domain/types'
 import { TypeIcon } from './TypeIcon'
 
 export type EntryDraft = Omit<OrderInput, 'amountCents' | 'date'> & { amount: string }
@@ -11,7 +11,7 @@ function amountText(cents: number) {
   return formatCentsShort(cents).replaceAll(',', '')
 }
 
-export function entryDraft(source: OrderRecord | OrderTemplate | undefined, fallbackTypeId = ''): EntryDraft {
+export function entryDraft(source: Omit<OrderInput, 'date'> | undefined, fallbackTypeId = ''): EntryDraft {
   return {
     amount: source ? amountText(source.amountCents) : '',
     typeId: source?.typeId ?? fallbackTypeId,
@@ -78,6 +78,8 @@ export function OrderFields({ draft, update, types, amountInput, setError, clien
         ))}
         {!types.length && <p className="lm-hint">请先在首页新建接单类型。</p>}
       </div>
+      {types.length > 0 && draft.typeId && !types.some(type => type.id === draft.typeId) &&
+        <p className="lm-hint">原接单类型已删除，请选择其他类型。</p>}
     </fieldset>
     {onDate && <fieldset className="lm-group">
       <legend>接单日期</legend>

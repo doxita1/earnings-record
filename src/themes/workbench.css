@@ -16,6 +16,13 @@
 .search-tools label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .search-tools input:focus-visible { outline: 0; }
 .shortcut-list { margin: 0; padding: 8px 24px 16px; }
+.backup-body { min-height: 0; overflow-y: auto; }
+.csv-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: 8px; }
+.csv-controls select { width: 100%; text-overflow: ellipsis; }
+@media (max-width: 560px) {
+  .csv-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .csv-controls button { justify-self: start; }
+}
 .shortcut-list > div { display: flex; align-items: center; justify-content: space-between; padding-block: 11px; }
 .shortcut-list > div + div { border-top: 1px solid var(--border); }
 .shortcut-list kbd { display: inline-block; min-width: 30px; padding: 2px 7px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-soft); color: var(--accent-ink); text-align: center; font: 600 13px/20px ui-monospace, monospace; }
@@ -24,6 +31,13 @@
 @media (min-width: 761px) {
   .ledger-modal:has(.shortcut-list) { width: 350px; }
   .search-tools label input { min-width: 220px; }
+  .nav-item, .local-status .sync-entry, .icon-btn, .segmented button,
+  .period-custom input, .hero-add, .primary-btn, .text-btn, .demo-link,
+  .back-link, .filter-pills button, .date-filter, .toggle-label, .record-info,
+  .status-btn, .load-more, .toast button, .skip-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 @media (max-width: 760px) {
   .topbar { column-gap: 12px; padding-inline: 4px 8px; }

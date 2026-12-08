@@ -1,3 +1,14 @@
 .sync-body{overflow:auto;max-height:min(72dvh,670px);padding:18px 24px;color:var(--text)}.sync-body label:not(:has([type=checkbox])),.sync-body small{display:block;margin:10px 0}.sync-body input:not([type=checkbox]),.sync-body select{display:block;width:100%;margin-top:4px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:inherit}.sync-body button{padding:6px 14px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:inherit}.sync-tabs button[aria-pressed=true],.sync-body .sync-primary{background:var(--accent-ink);color:var(--surface)}.sync-primary{width:100%}.sync-body summary{cursor:pointer;padding:10px 0}.sync-body small,.sync-body p{color:var(--muted);overflow-wrap:anywhere}.sync-hub{border-top:1px solid var(--border);margin-top:18px;padding-top:12px}.sync-hub svg{display:block;margin:8px auto}.sync-mobile{display:none!important}.sync-entry{border:0;background:none;color:inherit;text-align:left;flex:1}.sync-entry small{display:block}.sync-spin{animation:sync-turn 1s linear infinite}@keyframes sync-turn{to{transform:rotate(360deg)}}@media(max-width:760px){.sync-mobile{display:inline-flex!important;min-width:44px;min-height:44px}.topbar-tools{gap:2px}}
 .sync-body h3{font-size:1rem;font-weight:700;margin:0 0 8px}.sync-body section>p{margin:4px 0 10px}.sync-tabs{display:flex;gap:4px;background:var(--bg);border-radius:10px;padding:3px}.sync-tabs button{flex:1}.sync-body section>small{font-size:.8rem}.sync-body section:only-of-type:not(.sync-hub){border-left:3px solid var(--accent);padding-left:14px}
 @media(min-width:761px){.ledger-modal:has(.sync-hub){width:min(810px,calc(100vw - 48px))}.sync-body:has(.sync-hub){display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px}.sync-body>.sync-hub{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:16px;margin:0}.sync-body>[role=status]{grid-column:1/-1}}
+.sync-body { min-height: 0; overflow-wrap: anywhere; }
+.sync-body :is(input:not([type=checkbox]), select, summary), .sync-hub > label { min-height: 44px; }
+.sync-hub > label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.sync-body .sync-password-toggle {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 10px; padding-inline: 0;
+  border: 0; border-top: 1px solid var(--border); border-radius: 0; color: var(--accent-ink); text-align: start;
+}
+.sync-password-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.sync-password-form > label:first-child { margin-top: 0; }
+.sync-body .sync-error { color: var(--danger); }
+.sync-toast { flex: 0 0 auto; display: flex; justify-content: center; padding: 4px 16px 12px; }

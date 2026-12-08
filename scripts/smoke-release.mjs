@@ -13,6 +13,7 @@ mkdirSync(temp)
 for (const key of ['TEMP', 'TMP', 'TMPDIR']) process.env[key] = temp
 const { chromium, _electron } = await import('playwright')
 const release = path.join(root, 'releases/latest')
+const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 const childEnv = { ...process.env, APPDATA: path.join(run, 'roaming'), LOCALAPPDATA: path.join(run, 'local') }
 mkdirSync(childEnv.APPDATA)
 mkdirSync(childEnv.LOCALAPPDATA)
@@ -79,7 +80,7 @@ async function verifyDesktop() {
     assert.equal(hub.localUrl, 'http://127.0.0.1:' + hub.port)
     const health = await (await fetch(hub.localUrl + '/api/health')).json()
     assert.equal(health.ok, true)
-    assert.equal(health.version, '1.0.0')
+    assert.equal(health.version, version)
     assert.equal(await app.evaluate(({ app }) => app.getVersion()), health.version)
     const home = await fetch(hub.localUrl)
     assert.equal(home.status, 200)
@@ -88,7 +89,7 @@ async function verifyDesktop() {
     await page.getByRole('dialog').waitFor()
     mkdirSync(path.join(root, '.qa-screenshots'), { recursive: true })
     if(hub.lanUrls.length) await page.getByRole('img', { name: '手机访问二维码' }).waitFor()
-    await page.screenshot({ path: path.join(root, '.qa-screenshots/desktop-v1-release-hub.png'), animations: 'disabled' })
+    await page.screenshot({ path: path.join(root, `.qa-screenshots/desktop-v${version}-release-hub.png`), animations: 'disabled' })
     await page.getByRole('button', { name: '关闭弹窗' }).click()
     console.log('已验证发布 EXE 的内置服务和 PWA 首页：', hub.localUrl, health)
     const state = await app.evaluate(({ app, BrowserWindow, Menu }) => {
@@ -116,6 +117,18 @@ async function verifyDesktop() {
     await page.getByRole('button', {name:'自然月（本月）'}).click()
     await page.getByRole('button', {name:'保存目标'}).click()
     await page.getByRole('progressbar', {name:'本月目标进度'}).waitFor()
+    await page.locator('.sync-entry').click()
+    await page.getByRole('button', { name: '注册', exact: true }).click()
+    await page.getByLabel('用户名').fill('发布验收')
+    await page.getByLabel('密码', { exact: true }).fill('release-test-account')
+    const [registration] = await Promise.all([
+      page.waitForResponse(response => response.url() === hub.localUrl + '/api/auth/register'),
+      page.getByRole('button', { name: '注册并同步' }).click(),
+    ])
+    assert.equal(registration.status(), 200)
+    const { token } = await registration.json()
+    await page.getByRole('heading', { name: '发布验收 · 已同步' }).waitFor()
+    await page.getByRole('button', { name: '关闭弹窗' }).click()
     const bounds = await app.evaluate(({ BrowserWindow, screen }) => {
       const win = BrowserWindow.getAllWindows()[0]
       const { x, y } = screen.getPrimaryDisplay().workArea
@@ -129,6 +142,24 @@ async function verifyDesktop() {
     app = await launch()
     const reopened = await visibleWindow(app)
     await reopened.locator('.hero-value').getByText('73.39', { exact: false }).waitFor()
+    await reopened.locator('.sync-entry').getByText('发布验收').waitFor()
+    const restartedHub = await reopened.evaluate(() => window.mikuDesktop.getSyncHubInfo())
+    const restartedHealth = await (await fetch(restartedHub.localUrl + '/api/health')).json()
+    assert.equal(restartedHealth.version, version)
+    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }
+    const profileResponse = await fetch(restartedHub.localUrl + '/api/auth/me', { headers })
+    assert.equal(profileResponse.status, 200)
+    assert.equal((await profileResponse.json()).user.username, '发布验收')
+    const pull = await fetch(restartedHub.localUrl + '/api/sync', {
+      method: 'POST', headers,
+      body: JSON.stringify({ sinceSeq: 0, changes: { orders: [], templates: [], orderTypes: [], settings: [] } }),
+    })
+    assert.equal(pull.status, 200)
+    const { changes } = await pull.json()
+    assert.equal(changes.orders.length, 1)
+    assert.equal(changes.orders[0].amountCents, 7339)
+    assert.equal(changes.templates[0].name, '交付尾款')
+    assert.equal(changes.settings[0].goalCents, 300000)
     assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'miku-dark')
     assert.match(await reopened.locator('.hero-goal').innerText(), /2,926\.61/)
     assert.equal(await reopened.getByRole('progressbar', {name:'本月目标进度'}).getAttribute('aria-valuenow'), '2.4')
@@ -137,7 +168,7 @@ async function verifyDesktop() {
     await reopened.locator('.hero-add').click()
     await reopened.getByRole('button', {name:/交付尾款.*73.39/}).click()
     assert.equal(await reopened.getByLabel('接单金额（元）').inputValue(), '73.39')
-    console.log('桌面版已通过 EXE 启动、窗口恢复以及账目、主题、模板和本月目标跨进程持久化验证。')
+    console.log('重启后已核对内置服务版本、账号会话、同步库，以及窗口位置、本地账目、主题、模板和本月目标。')
   } finally {
     await app?.close()
   }

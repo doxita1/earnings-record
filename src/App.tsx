@@ -23,7 +23,7 @@ import './themes/ledger.css'
 import './themes/workbench.css'
 
 type Ledger = Awaited<ReturnType<typeof db.loadLedger>>
-type Modal = { kind: 'order'; order?: OrderRecord; typeId?: string; date?: string } | { kind: 'type'; type?: OrderType; nextOrder?: { date?: string } } | { kind: 'goal' | 'shortcuts' } | null
+type Modal = { kind: 'order'; order?: OrderRecord; initialOrder?: OrderInput; typeId?: string; date?: string } | { kind: 'type'; type?: OrderType; nextOrder?: { date?: string } } | { kind: 'goal' | 'shortcuts' } | null
 type Notice = { id: number; message: string; undo?: () => Promise<void>; error?: boolean }
 const themes = [
   { id: 'miku-light', name: '初音晴空', Icon: Sun },
@@ -239,7 +239,8 @@ export default function App() {
     {syncOpen&&<SyncModal account={account} onClose={()=>openSync(false)}/>}
     {modal?.kind === 'goal' && <GoalModal settings={ledger.settings} onClose={() => setModal(null)} onSave={saveGoal}/>}
     {modal?.kind === 'shortcuts' && <ShortcutCard onClose={() => setModal(null)}/>}
-    {modal?.kind === 'order' && <OrderModal orderTypes={ledger.orderTypes} templates={ledger.templates} orders={records} initialTypeId={modal.typeId} initialDate={modal.date} order={modal.order} onClose={() => setModal(null)} onSave={saveOrder}
+    {modal?.kind === 'order' && <OrderModal key={modal.order ? 'edit-' + modal.order.id : 'new'} orderTypes={ledger.orderTypes} templates={ledger.templates} orders={records} initialTypeId={modal.typeId} initialDate={modal.date} initialOrder={modal.initialOrder} order={modal.order} onClose={() => setModal(null)} onSave={saveOrder}
+      onCopy={initialOrder => setModal({ kind: 'order', initialOrder })}
       onSaveTemplate={async (input, id) => { applyLedger(await db.saveTemplate(input, id)) }}
       onDeleteTemplate={async id => { applyLedger(await db.deleteTemplate(id)) }}/>}
     {modal?.kind === 'type' && <TypeModal type={modal.type} orderTypes={activeTypes} onClose={() => setModal(null)} onSave={saveType} onDelete={modal.type ? () => removeType(modal.type!) : undefined}/>}

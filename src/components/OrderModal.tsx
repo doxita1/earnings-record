@@ -1,7 +1,8 @@
 ﻿import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Bookmark, Check, Pencil, PenLine, Trash2 } from 'lucide-react'
+import { Bookmark, Check, Copy, Pencil, PenLine, Trash2 } from 'lucide-react'
 import { getTodayDateString, shiftDateString } from '../domain/dateUtils'
 import { formatCentsShort, parseYuanToCents } from '../domain/moneyUtils'
+import { copyOrderForToday } from '../domain/orderDraft'
 import type { OrderInput, OrderRecord, OrderTemplate, OrderType, TemplateInput } from '../domain/types'
 import { Modal, useModalAction } from './Modal'
 import { entryDraft, OrderFields, type EntryDraft } from './OrderFields'
@@ -12,7 +13,9 @@ interface OrderModalProps {
   orders: readonly OrderRecord[]
   initialTypeId?: string
   initialDate?: string
+  initialOrder?: OrderInput
   order?: OrderRecord
+  onCopy: (input: OrderInput) => void
   onSave: (input: OrderInput, templateName?: string) => void | Promise<void>
   onSaveTemplate: (input: TemplateInput, id: string) => void | Promise<void>
   onDeleteTemplate: (id: string) => void | Promise<void>
@@ -35,12 +38,12 @@ function frequentClients(orders: readonly OrderRecord[]): string[] {
   ).slice(0, 5).map(([name]) => name)
 }
 
-export function OrderModal({ orderTypes, templates, orders, initialTypeId, initialDate, order,
-  onSaveTemplate, onDeleteTemplate, onSave, onClose }: OrderModalProps) {
+export function OrderModal({ orderTypes, templates, orders, initialTypeId, initialDate, initialOrder, order,
+  onCopy, onSaveTemplate, onDeleteTemplate, onSave, onClose }: OrderModalProps) {
   const [view, setView] = useState<'order' | 'manage' | 'edit'>('order')
   const types = orderTypes.filter(type => !type.deletedAt || (view === 'order' && type.id === order?.typeId))
-  const [draft, setDraft] = useState(() => entryDraft(order, types.find(type => type.id === initialTypeId)?.id ?? types[0]?.id))
-  const [date, setDate] = useState(order?.date ?? initialDate ?? getTodayDateString())
+  const [draft, setDraft] = useState(() => entryDraft(order ?? initialOrder, types.find(type => type.id === initialTypeId)?.id ?? types[0]?.id))
+  const [date, setDate] = useState(() => order?.date ?? initialOrder?.date ?? initialDate ?? getTodayDateString())
   const [expanded, setExpanded] = useState(false)
   const [saveAsTemplate, setSaveAsTemplate] = useState(false)
   const [name, setName] = useState<string | undefined>()
@@ -179,6 +182,8 @@ export function OrderModal({ orderTypes, templates, orders, initialTypeId, initi
           <input className="lm-input" name="templateName" value={name ?? fallbackName} maxLength={templateNameLimit}
             placeholder={fallbackName} disabled={busy} onChange={event => setName(event.target.value)} /></label>}
         <div className="lm-actions lm-order-actions">
+          {view === 'order' && order && <button type="button" className="lm-copy" disabled={busy}
+            onClick={() => onCopy(copyOrderForToday(order))}><Copy size={15} aria-hidden="true" />复制为今日新单</button>}
           {view === 'order' && !order && <label className="lm-save-template">
             <input type="checkbox" checked={saveAsTemplate} disabled={busy} onChange={event => setSaveAsTemplate(event.target.checked)} />
             <span aria-hidden="true"><Check size={12} strokeWidth={3} /></span>

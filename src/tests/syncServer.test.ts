@@ -1,9 +1,92 @@
 import { expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, rmSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import { mergeEntityLists } from '../domain/syncMerge'
 import type { OrderRecord } from '../domain/types'
 
+const serverModule = '../../server/syncServer.mjs'
+const root = fileURLToPath(new URL('../../', import.meta.url))
+
+it('静态文件、健康检查、预检和编码错误响应都包含安全头', async () => {
+  const hub = await (await import(serverModule)).createSyncServer({dbPath:':memory:', port:0, staticDir:path.join(root, 'public')})
+  try {
+    for (const [method, route, status] of [
+      ['GET', '/api/health', 200], ['GET', '/icon.svg', 200], ['OPTIONS', '/api/sync', 204],
+      ['GET', '/%E0%A4%A', 400],
+    ] as const) {
+      const res = await fetch(hub.localUrl + route, {method})
+      expect(res.status).toBe(status)
+      expect(res.headers.get('X-Frame-Options')).toBe('DENY')
+      expect(res.headers.get('Referrer-Policy')).toBe('no-referrer')
+      if (route === '/api/health') expect(await res.json()).toMatchObject({ok:true, version:'1.1.0'})
+      else if (status === 400) expect(await res.json()).toEqual({error:'请求地址编码无效'})
+      else await res.arrayBuffer()
+    }
+  } finally { await hub.close() }
+})
+
+it('四个账号操作清理过期会话，改密换盐、保留当前会话并仅注销自己的其他设备', async () => {
+  const scratch = path.join(root, 'test-results')
+  mkdirSync(scratch, {recursive:true})
+  const dbPath = path.join(scratch, 'auth-' + randomUUID() + '.sqlite')
+  const hub = await (await import(serverModule)).createSyncServer({dbPath, port:0})
+  const inspection = new DatabaseSync(dbPath)
+  const seedExpired = inspection.prepare("INSERT INTO sessions VALUES('expired', ?, '', '2000-01-01T00:00:00.000Z', '2000-02-01T00:00:00.000Z')")
+  const findExpired = inspection.prepare("SELECT 1 FROM sessions WHERE token_hash='expired'")
+  const post = (route:string, data:unknown, token?:string) => fetch(hub.localUrl + '/api/auth/' + route, {
+    method:'POST', headers:{'Content-Type':'application/json', ...(token ? {Authorization:'Bearer ' + token} : {})},
+    body:JSON.stringify(data),
+  })
+  const me = (token:string) => fetch(hub.localUrl + '/api/auth/me', {headers:{Authorization:'Bearer ' + token}})
+  const credentials = {username:'two-devices', password:'original'}
+  const update = {currentPassword:credentials.password, newPassword:'new-password'}
+  try {
+    const other = await (await post('register', {username:'other-user', password:'other-secret'})).json()
+    seedExpired.run(other.user.id)
+    const current = await (await post('register', credentials)).json()
+    expect(findExpired.get()).toBeUndefined()
+    seedExpired.run(other.user.id)
+    const second = await (await post('login', credentials)).json()
+    const third = await (await post('login', credentials)).json()
+    expect(findExpired.get()).toBeUndefined()
+
+    const passwordRow = inspection.prepare('SELECT password_hash, password_salt FROM users WHERE id=?')
+    const previous = passwordRow.get(current.user.id)!
+    expect((await post('password', update)).status).toBe(401)
+    expect((await post('password', {...update, newPassword:'short'}, current.token)).status).toBe(400)
+    const wrong = await post('password', {...update, currentPassword:'incorrect'}, current.token)
+    expect(wrong.status).toBe(401)
+    expect(await wrong.json()).toEqual({error:'原密码不正确'})
+    expect(passwordRow.get(current.user.id)).toEqual(previous)
+    expect((await me(second.token)).status).toBe(200)
+
+    seedExpired.run(other.user.id)
+    expect((await post('password', update, current.token)).status).toBe(200)
+    expect(findExpired.get()).toBeUndefined()
+    const changed = passwordRow.get(current.user.id)!
+    expect(changed.password_salt).not.toBe(previous.password_salt)
+    expect(changed.password_hash).not.toBe(previous.password_hash)
+    expect((await me(current.token)).status).toBe(200)
+    expect((await me(other.token)).status).toBe(200)
+    expect((await me(second.token)).status).toBe(401)
+    expect((await me(third.token)).status).toBe(401)
+    expect((await post('login', credentials)).status).toBe(401)
+    expect((await post('login', {...credentials, password:update.newPassword})).status).toBe(200)
+
+    seedExpired.run(other.user.id)
+    expect((await post('logout', {}, current.token)).status).toBe(200)
+    expect(findExpired.get()).toBeUndefined()
+  } finally {
+    inspection.close()
+    await hub.close()
+    rmSync(dbPath, {force:true})
+  }
+})
+
 it('真实 SQLite 服务：认证、事务回滚、两台离线设备的增删改和增量收敛', async () => {
-  const serverModule = '../../server/syncServer.mjs'
   const hub = await (await import(serverModule)).createSyncServer({ dbPath: ':memory:', port: 0 })
   const request = async (route: string, body?: unknown, token?: string) => {
     const response = await fetch(hub.localUrl + '/api/' + route, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) })

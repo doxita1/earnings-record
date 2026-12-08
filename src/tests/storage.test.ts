@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OrderInput } from '../domain/types'
 import { computeRecentWindowStats } from '../domain/stats'
+import { copyOrderForToday } from '../domain/orderDraft'
+import { getTodayDateString } from '../domain/dateUtils'
 import * as db from '../storage/db'
 
 class TestStorage implements Storage {
@@ -113,6 +115,18 @@ describe('本地降级存储', () => {
     expect((await db.loadLedger()).orders[0].deletedAt).toBeTruthy()
     const restored = (await db.restoreOrder(saved.id)).orders[0]
     expect(restored).toMatchObject({ ...edited, id: saved.id, status: 'pending', deletedAt: null, createdAt: saved.createdAt })
+  })
+
+  it('复制为今日新单生成可修改的已收款草稿，保存后两笔订单各自独立', async () => {
+    const [original] = (await db.saveOrder({ ...input, status: 'pending', client: '晴空', note: '交付源文件' })).orders
+    const draft = copyOrderForToday(original)
+    expect(draft).toEqual({ ...input, date: getTodayDateString(), status: 'paid', client: original.client, note: original.note })
+    expect((await db.loadLedger()).orders).toEqual([original])
+    await db.saveOrder({ ...draft, amountCents: 2500 })
+    const { orders } = await db.loadLedger()
+    expect(orders).toHaveLength(2)
+    expect(orders.find(order => order.id === original.id)).toEqual(original)
+    expect(orders.find(order => order.id !== original.id)).toMatchObject({ ...draft, amountCents: 2500 })
   })
 
   it('新建插入与编辑移动均在一次写入中重排有效类型', async () => {

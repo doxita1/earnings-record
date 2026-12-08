@@ -175,7 +175,7 @@ try {
   assert.deepEqual(finalBackup.templates, merged.templates)
   assert.deepEqual(finalBackup.settings, preferences(merged))
   assert.deepEqual(errors, [])
-  console.log('真实 v0.3.0 → v1.0.0 通过。IndexedDB 原记录、类型、删除标记、时间戳、偏好逐字段一致；升级后订单和模板原子保存；另一台旧版设备的原始备份可重复合并，月目标和模板在刷新、再导出后保持一致。')
+  console.log('真实 v0.3.0 账本升级通过。IndexedDB 原记录、类型、删除标记、时间戳、偏好逐字段一致；升级后订单和模板原子保存；另一台旧版设备的原始备份可重复合并，月目标和模板在刷新、再导出后保持一致。')
 } finally {
   await browser?.close()
   await server.close()

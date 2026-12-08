@@ -31,3 +31,28 @@ it.each(['=','+','-','@','\t','\r'])('CSV 防注入 %j',prefix=>{const csv=expor
 it('CSV BOM、引号、逗号、换行和周期范围',()=>{const csv=exportCsv(ledger);expect(csv.charCodeAt(0)).toBe(0xfeff);expect(csv).toContain('"逗,引""号\n换行"');expect(exportCsv(ledger,{days:1,startDate:'2024-03-01',endDate:'2024-03-01'})).not.toContain('3.01')})
 it.each([{amountCents:0.5},{amountCents:-2},{date:'2024-02-30'},{status:'other'},{id:'white space'},{typeId:'missing'},{updatedAt:'yesterday'}])('拒绝非法记录 %o',patch=>{const data=JSON.parse(exportBackup(ledger));Object.assign(data.orders[0],patch);expect(()=>parseBackup(JSON.stringify(data))).toThrow(/[一-龥]/)})
 it('拒绝损坏 JSON、格式版本及重复 ID',()=>{for(const text of ['{','null','{}',exportBackup({...ledger,orders:[...ledger.orders,...ledger.orders]})])expect(()=>parseBackup(text)).toThrow()})
+
+it('CSV 按类型 ID 和日期交集筛选，保留历史类型并跳过已删除订单', () => {
+  const type = ledger.orderTypes[0]
+  const otherType = { ...type, id: 'other' }
+  const record = ledger.orders[0]
+  const snapshot = {
+    ...ledger,
+    orderTypes: [{ ...type, deletedAt: stamps.updatedAt }, otherType],
+    orders: [
+      { ...record, title: '当日明细' },
+      { ...record, id: 'older', date: '2024-02-28', title: '早期明细' },
+      { ...record, id: 'other', typeId: otherType.id, title: '同名新类型' },
+      { ...record, id: 'deleted', deletedAt: stamps.updatedAt, title: '已删除订单' },
+    ],
+  }
+  const range = { startDate: record.date, endDate: record.date, days: 1 }
+  const filtered = exportCsv(snapshot, range, type.id)
+  expect(filtered).toContain('"当日明细"')
+  expect(filtered).not.toMatch(/早期明细|同名新类型|已删除订单/)
+  const historical = exportCsv(snapshot, undefined, type.id)
+  expect(historical).toContain('"早期明细"')
+  expect(historical).not.toMatch(/同名新类型|已删除订单/)
+  expect(exportCsv(snapshot, range)).toContain('"同名新类型"')
+  expect(exportCsv(snapshot, range, 'unused')).toEqual(exportCsv({ ...snapshot, orders: [] }))
+})

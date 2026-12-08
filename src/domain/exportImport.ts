@@ -3,9 +3,16 @@ import { getRecentDaysRange, isDateInRange, type RecentDaysRange } from './dateU
 import { formatCents, addCents } from './moneyUtils'
 import type { LedgerSnapshot } from './types'
 
-export function exportCsv(snapshot: LedgerSnapshot, range?: RecentDaysRange) {
+export function exportCsv(snapshot: LedgerSnapshot, range?: RecentDaysRange, typeId?: string) {
   const names = new Map(snapshot.orderTypes.map(type => [type.id, type.name]))
-  const rows = [['日期','接单类型','标题','客户','金额(元)','收款状态','备注','更新时间'], ...snapshot.orders.filter(order => !order.deletedAt && (!range || isDateInRange(order.date,range))).sort((left,right)=>right.date.localeCompare(left.date)).map(order => [order.date,names.get(order.typeId) ?? '历史类型',order.title,order.client,formatCents(order.amountCents).replaceAll(',',''),order.status === 'paid' ? '已收款' : '待结算',order.note,order.updatedAt])]
+  const orders = snapshot.orders.filter(order => !order.deletedAt &&
+    (!typeId || order.typeId === typeId) && (!range || isDateInRange(order.date, range)))
+  orders.sort((left, right) => right.date.localeCompare(left.date))
+  const rows = [
+    ['日期','接单类型','标题','客户','金额(元)','收款状态','备注','更新时间'],
+    ...orders.map(order => [order.date, names.get(order.typeId) ?? '历史类型', order.title, order.client,
+      formatCents(order.amountCents).replaceAll(',', ''), order.status === 'paid' ? '已收款' : '待结算', order.note, order.updatedAt]),
+  ]
   return '\uFEFF' + rows.map(row => row.map(value => '"' + (/^[=+@\-\t\r]/.test(value) ? "'" : '') + value.replaceAll('"','""') + '"').join(',')).join('\r\n')
 }
 

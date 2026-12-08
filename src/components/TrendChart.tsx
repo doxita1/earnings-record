@@ -13,7 +13,13 @@ export function TrendChart({stats,type,onDay}:{stats:Stats;type?:OrderType;onDay
     const points=step===1?stats.dailySeries:stats.activeDays
     for(const point of points){const index=Math.floor((Date.parse(point.date)-Date.parse(stats.range.startDate))/86400000/step),bucket=result[index], count=stats.counts.get(point.date);bucket.all+=point.allTypesTotalCents;bucket.selected+=point.selectedTypeTotalCents;bucket.count+=count?.all??0;bucket.selectedCount+=count?.selected??0}
     return result
-  },[stats]);const capacity=Math.max(1,Math.floor(width/(window.matchMedia('(pointer:coarse)').matches?44:24))),end=Math.max(Math.min(capacity,bins.length),bins.length-offset),start=Math.max(0,end-capacity),shown=bins.slice(start,end),slot=width/shown.length,peak=Math.max(1,...bins.map(bin=>bin.all)),active=highlight!==null && highlight>=start && highlight<end?bins[highlight]:shown.at(-1)!
+  },[stats])
+  const capacity = Math.max(1, Math.floor(width / 44))
+  const end = Math.max(Math.min(capacity, bins.length), bins.length - offset)
+  const start = Math.max(0, end - capacity)
+  const shown = bins.slice(start, end), slot = width / shown.length
+  const peak = Math.max(1, ...bins.map(bin => bin.all))
+  const active = highlight !== null && highlight >= start && highlight < end ? bins[highlight] : shown.at(-1)!
   return <section className="panel trend">
     <div className="panel-heading"><div><ChartNoAxesColumn/><h2>收入趋势</h2></div><small>最近 {stats.range.days} 天</small></div>
     <div ref={ref} className="trend-plot">

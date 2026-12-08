@@ -10,6 +10,7 @@ const temp = path.join(root, 'test-results', 'sync-temp')
 for (const folder of [screenshots, temp]) mkdirSync(folder, { recursive: true })
 for (const key of ['TEMP', 'TMP', 'TMPDIR']) process.env[key] = temp
 const { chromium } = await import('playwright')
+const { expect } = await import('playwright/test')
 const hub = await createSyncServer({ port: 0, dbPath: ':memory:', staticDir: path.join(root, 'dist') })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const synced = page => page.getByRole('heading', { name: '双端测试 · 已同步' })
@@ -27,7 +28,7 @@ async function signIn(browser, mobile) {
   if (!mobile) await button(page, '注册').click()
   await page.getByLabel('用户名').fill('双端测试')
   await page.getByLabel('密码', { exact: true }).fill('secret123')
-  await page.waitForFunction(origin => document.querySelector('input[type=url]')?.value === origin, hub.localUrl)
+  await expect(page.getByLabel('服务器 URL')).toHaveValue(hub.localUrl)
   await button(page, mobile ? '登录并同步' : '注册并同步').click()
   await synced(page).waitFor()
   const name = (mobile ? 'mobile' : 'desktop') + '-v1-sync-modal.png'

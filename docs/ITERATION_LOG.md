@@ -50,6 +50,16 @@
   - 同步 `android/` 至 `versionCode 4 / versionName 1.0.0`，更新 `releases/latest/` 为 `v1.0.0`。
 - **总参谋验收结果**：103 项单元测试与集成测试（含真实 Chromium `v0.3.0 → v1.0.0` 迁移核对、双端模板/目标同步）100% 通过；17 张桌面/手机多主题截图审查无瑕疵；`MikuLedger.exe` 启动与 `/api/health` (`v1.0.0`) 验收通过；远程 GitHub Actions `v0.3.0`（含原生 `BackupFiles.java`）Android APK 构建再次一次 `success`！
 
+## Iteration 5 · `v1.1.0` 安全加固 + 实用细节打磨 + 精品用户文档 + 双端发布 (`2026-12-08`)
+- **执行引擎**：`codex exec -m gpt-6.2-astra -c model_reasoning_effort="ultra" -c service_tier="fast"`
+- **核心交付**：
+  - 服务端安全与账号能力加固：畸形静态 URL 返回 `400`、增补 `X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer` 安全头、过期会话自动清理、新增在线修改密码 `POST /api/auth/password`（验证原密码、更新随机盐与哈希、保留当前设备并注销同账号其他设备会话）。
+  - 高频实用体验升级：编辑旧单支持一键「复制为今日新单」（自动填今日日期与已收款状态）、导出 CSV 支持「日期范围 × 指定接单类型」组合筛选、错地址/断网全程友好中文提示且不阻塞本地记账。
+  - 仓库根目录精品中文使用指南 `README.md`（覆盖 Windows 桌面、Android 扫码/APK、Docker/Node 24 公网部署、快捷键、备份恢复与开发命令）。
+  - 同步 `android/` 至 `versionCode 5 / versionName 1.1.0`，更新本地 `releases/latest/` 为 `v1.1.0`。
+- **总参谋验收结果**：109 项单元测试与集成测试 100% 通过；8/8 份 Playwright 全链路脚本全部通过（含 20 张新截图审查无瑕疵）；实测发布版 `MikuLedger.exe` 启动与重启持久化 + 内置同步中心 `v1.1.0` 健康检查全部通过；远程 GitHub Actions `v1.0.0` 与 `v1.1.0` Android APK 构建全绿并同步拉取安装包至 `releases/latest/android/`。
+
+
 
 
 
