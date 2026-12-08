@@ -1,0 +1,65 @@
+import { useMemo, useState } from 'react'
+import { CalendarDays, Check, ChevronDown, CircleDashed, ListFilter, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react'
+import type { OrderRecord, OrderType } from '../domain/types'
+import { formatDateLabel, isDateInRange, shiftDateString } from '../domain/dateUtils'
+import { Money, TypeBadge, type Stats } from './LedgerPanels'
+
+interface Props {
+  records: OrderRecord[]
+  types: OrderType[]
+  range: Stats['range']
+  today: string
+  onAdd: (date?: string) => void
+  onEdit: (order: OrderRecord) => void
+  onToggle: (order: OrderRecord) => void
+  onDelete: (order: OrderRecord) => void
+}
+
+export function RecordList({records, types, range, today, onAdd, onEdit, onToggle, onDelete}: Props) {
+  const [date, setDate] = useState('')
+  const [recentOnly, setRecentOnly] = useState(true)
+  const [limit, setLimit] = useState(40)
+  const yesterday = shiftDateString(today, -1)
+  const filtered = useMemo(() => records.filter(o => (!date || date === o.date) && (!recentOnly || isDateInRange(o.date, range.startDate, range.endDate))), [records, date, recentOnly, range.startDate, range.endDate])
+  const groups = new Map<string, { orders: OrderRecord[]; cents: number }>()
+  for (let i = 0; i < filtered.length; i++) {
+    const order = filtered[i]
+    if (i >= limit && !groups.has(order.date)) break
+    const group = groups.get(order.date) ?? { orders: [], cents: 0 }
+    group.cents += order.amountCents
+    if (i < limit) group.orders.push(order)
+    groups.set(order.date, group)
+  }
+  function chooseDate(value: string) {
+    setDate(value); setLimit(40)
+    if (value && !isDateInRange(value, range.startDate, range.endDate)) setRecentOnly(false)
+  }
+  return <section className="panel records-panel">
+    <div className="panel-heading"><div><ReceiptText/><h2>接单明细</h2><span className="count">{filtered.length}</span></div>
+      <button className="primary-btn" onClick={() => onAdd(date || undefined)}><Plus size={17}/>记一笔</button>
+    </div>
+    <div className="record-filters"><ListFilter size={17} aria-hidden="true"/><div className="filter-pills">
+      {[['', '查看全部'], [today, '今天'], [yesterday, '昨天']].map(([value, label]) =>
+        <button key={label} aria-pressed={date === value} onClick={() => chooseDate(value)}>{label}</button>)}</div>
+      <label className="date-filter"><CalendarDays size={15}/><span>{date || '选择日期'}</span><input type="date" aria-label="筛选具体日期" value={date} min="0001-01-01" max="9999-12-31" onChange={e => chooseDate(e.target.value)}/></label>
+      {date && <button className="text-btn" onClick={() => chooseDate('')}>清除筛选</button>}
+      <label className="toggle-label"><input type="checkbox" checked={recentOnly} onChange={e => { setRecentOnly(e.target.checked); setLimit(40) }}/><i/>仅看最近 {range.days} 天</label>
+    </div>
+    {groups.size ? Array.from(groups, ([day, group]) => <div className="record-group" key={day}>
+      <div className="group-label"><span>{formatDateLabel(day)} <small>{day}</small></span><b>当日小计 <Money cents={group.cents}/></b></div>
+      {group.orders.map(order => {
+        const type = types.find(t => t.id === order.typeId)
+        return <div className="record-row" key={order.id}>
+          <button className="record-info" title="编辑记录" onClick={() => onEdit(order)}><TypeBadge type={type} small/>
+            <span><strong>{order.title || type?.name || '接单记录'}<Pencil size={12}/></strong>
+              <small>{[(type?.name ?? '历史类型') + (type?.deletedAt ? '（已归档）' : ''), order.client, order.note].filter(Boolean).join(' · ')}</small></span>
+          </button>
+          <button className={'status-btn ' + order.status} onClick={() => onToggle(order)} title={order.status === 'paid' ? '标为待结算' : '标为已收款'}>{order.status === 'paid' ? <Check size={13}/> : <CircleDashed size={13}/>} {order.status === 'paid' ? '已收款' : '待结算'}</button>
+          <strong className="record-value"><Money cents={order.amountCents}/></strong><button className="icon-btn delete-record" title="删除记录" onClick={() => onDelete(order)}><Trash2 size={15}/></button>
+        </div>
+      })}
+    </div>) : <div className="records-empty"><ReceiptText size={30} strokeWidth={1.5}/><strong>没有符合条件的记录</strong>
+      <button className="text-btn" onClick={() => onAdd(date || undefined)}><Plus size={15}/>{date ? '为这一天记一笔' : '记一笔'}</button></div>}
+    {filtered.length > limit && <button className="load-more" onClick={() => setLimit(limit + 40)}>显示更多记录<ChevronDown size={16}/></button>}
+  </section>
+}

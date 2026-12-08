@@ -1,0 +1,36 @@
+{
+  "name": "miku-ledger",
+  "productName": "MikuLedger",
+  "version": "0.1.0",
+  "private": true,
+  "description": "本地优先的自由职业接单账本",
+  "author": "MikuLedger",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "electron:dev": "npm run build && electron .",
+    "release:local": "node scripts/build-release.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "0.577.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.2",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

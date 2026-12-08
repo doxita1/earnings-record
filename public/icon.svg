@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <defs><linearGradient id="teal" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#1BA89E"/><stop offset="1" stop-color="#08676D"/></linearGradient></defs>
+  <rect width="128" height="128" rx="28" fill="url(#teal)"/>
+  <polyline points="29,74 35,44 41,38 56,38 62,44 56,74 50,80 35,80 29,74" fill="none" stroke="rgb(247,255,254)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="73,47 87,38 79,80" fill="none" stroke="rgb(247,255,254)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="99,34 104,26" fill="none" stroke="rgb(250,113,164)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="32,95 32,101" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="39,92.5 39,103.5" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="46,95 46,101" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="53,90.5 53,105.5" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="60,93.5 60,102.5" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="67,96 67,100" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="74,93 74,103" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="81,95 81,101" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="88,96.5 88,99.5" fill="none" stroke="rgb(161,247,233)" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

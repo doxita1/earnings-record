@@ -1,0 +1,16 @@
+appId: cn.mikuledger.desktop
+productName: MikuLedger
+directories:
+  output: release-build/desktop
+  buildResources: build
+electronDist: node_modules/electron/dist
+files:
+  - dist/**/*
+  - electron/**/*
+  - "!node_modules/**/*"
+asar: true
+npmRebuild: false
+win:
+  target: dir
+  signAndEditExecutable: false
+  icon: build/icon.png

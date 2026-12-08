@@ -1,0 +1,191 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, CalendarDays, Check, ChevronRight, CircleAlert, LayoutDashboard, Menu, Moon, Palette, PanelLeft, Plus, ReceiptText, Sun, X } from 'lucide-react'
+import { getTodayDateString } from './domain/dateUtils'
+import { computeRecentWindowStats } from './domain/stats'
+import type { OrderInput, OrderRecord, OrderType, TypeInput } from './domain/types'
+import * as db from './storage/db'
+import { Brand } from './components/Brand'
+import { DetailCards, LocalStatus, RecentPanel, SharePanel, SummaryHero, TypeBadge, TypeGrid } from './components/LedgerPanels'
+import { PeriodControl } from './components/PeriodControl'
+import { RecordList } from './components/RecordList'
+import { OrderModal } from './components/OrderModal'
+import { TypeModal } from './components/TypeModal'
+import './themes/ledger.css'
+
+type Ledger = Awaited<ReturnType<typeof db.loadLedger>>
+type Modal = { kind: 'order'; order?: OrderRecord; typeId?: string; date?: string } | { kind: 'type'; type?: OrderType; nextOrder?: { date?: string } } | null
+type Notice = { id: number; message: string; undo?: () => Promise<void>; error?: boolean }
+const themes = [
+  { id: 'miku-light', name: '初音晴空', Icon: Sun },
+  { id: 'miku-dark', name: '初音霓虹', Icon: Moon },
+  { id: 'minimal', name: '极简素雅', Icon: Palette },
+] as const
+const overview = '#/overview'
+const ordersView = '#/orders'
+const typeRoute = (id: string) => '#/types/' + encodeURIComponent(id)
+const errorText = (e: unknown) => e instanceof Error && /[\u3400-\u9fff]/u.test(e.message) ? e.message : '账本操作失败，请检查本地存储空间并重试'
+
+export default function App() {
+  const [ledger, setLedger] = useState<Ledger | null>(null)
+  const [failure, setFailure] = useState('')
+  const [today, setToday] = useState(getTodayDateString)
+  const [route, setRoute] = useState(() => window.location.hash || overview)
+  const [modal, setModal] = useState<Modal>(null)
+  const [notices, setNotices] = useState<Notice[]>([])
+  const [busyDemo, setBusyDemo] = useState(false)
+  const [mobileMenu, setMobileMenu] = useState(false)
+  const nextNotice = useRef(0)
+  const generation = useRef(0)
+  const settingsQueue = useRef(Promise.resolve())
+  const notify = useCallback((message: string, undo?: () => Promise<void>, error = false) => {
+    const id = ++nextNotice.current
+    setNotices(items => [...items, { id, message, undo, error }])
+    window.setTimeout(() => setNotices(items => items.filter(item => item.id !== id)), undo ? 5000 : 4000)
+  }, [])
+  const refresh = useCallback(async () => {
+    const version = ++generation.current
+    try {
+      const data = await db.loadLedger()
+      if (version === generation.current) { setLedger(data); setFailure('') }
+    } catch (e) {
+      if (version === generation.current) setFailure(errorText(e))
+      throw e
+    }
+  }, [])
+  function applyLedger(data: Ledger) {
+    generation.current++
+    setLedger(data)
+    setFailure('')
+  }
+  useEffect(() => {
+    const wake = () => { setToday(getTodayDateString()); void refresh().catch(() => undefined) }
+    wake()
+    const timer = window.setInterval(() => setToday(getTodayDateString()), 15000)
+    window.addEventListener('focus', wake)
+    window.addEventListener('storage', wake)
+    const onRoute = () => { setRoute(location.hash || overview); setMobileMenu(false); window.scrollTo(0, 0) }
+    window.addEventListener('hashchange', onRoute)
+    return () => { clearInterval(timer); window.removeEventListener('focus', wake); window.removeEventListener('storage', wake); window.removeEventListener('hashchange', onRoute) }
+  }, [refresh])
+  const activeTypes = useMemo(() => (ledger?.orderTypes ?? []).filter(t => t.deletedAt === null).sort((a, b) => a.sortOrder - b.sortOrder), [ledger?.orderTypes])
+  const records = useMemo(() => (ledger?.orders ?? []).filter(o => o.deletedAt === null).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)), [ledger?.orders])
+  const type = activeTypes.find(t => typeRoute(t.id) === route)
+  const allRecords = route === ordersView
+  const isHome = !allRecords && !type
+  const title = type?.name ?? (allRecords ? '接单记录' : '收入总览')
+  const theme = ledger?.settings.theme ?? 'miku-light'
+  const days = ledger?.settings.recentDays ?? 30
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())
+  }, [theme])
+  const stats = useMemo(() => ledger && computeRecentWindowStats(ledger.orders, ledger.orderTypes, days, type?.id ?? null, today), [ledger, days, type, today])
+  function goto(hash: string) { setMobileMenu(false); if (location.hash !== hash) location.hash = hash }
+  function changeSettings(patch: Partial<Pick<Ledger['settings'], 'recentDays' | 'theme'>>) {
+    settingsQueue.current = settingsQueue.current.then(async () => {
+      try { applyLedger(await db.saveSettings(patch)) }
+      catch (e) { notify(errorText(e), undefined, true) }
+    })
+  }
+  const add = useCallback((id?: string, date?: string) => {
+    setModal(activeTypes.length ? { kind: 'order', typeId: id ?? type?.id, date } : {kind: 'type', nextOrder: { date }})
+    setMobileMenu(false)
+  }, [activeTypes.length, type?.id])
+  useEffect(() => {
+    const keydown = (e: KeyboardEvent) => {
+      const element = e.target
+      if (e.key === 'Escape') setMobileMenu(false)
+      if (!ledger || modal || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || (element instanceof HTMLElement && (element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName)))) return
+      if (e.key.toLowerCase() === 'n') { e.preventDefault(); add() }
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [ledger, modal, add])
+  async function saveOrder(input: OrderInput) {
+    const editing = modal?.kind === 'order' ? modal.order : undefined
+    applyLedger(await db.saveOrder(input, editing?.id))
+    setModal(null)
+    notify(editing ? '接单记录已更新' : '已记入账本')
+  }
+  async function saveType(input: TypeInput) {
+    const current = modal?.kind === 'type' ? modal : null
+    const saved = await db.saveOrderType(input, current?.type?.id)
+    applyLedger(saved)
+    const newType = current?.nextOrder ? saved.orderTypes.find(t => t.deletedAt === null && t.name === input.name.trim()) : undefined
+    setModal(current?.nextOrder ? {kind: 'order', typeId: newType?.id, date: current.nextOrder.date} : null)
+    notify(current?.type ? '接单类型已更新' : '接单类型已创建')
+  }
+  async function removeType(item: OrderType) {
+    applyLedger(await db.deleteOrderType(item.id))
+    setModal(null)
+    if (type?.id === item.id) goto(overview)
+    notify('接单类型已删除，历史收入已保留', async () => { applyLedger(await db.restoreOrderType(item.id)) })
+  }
+  async function removeOrder(item: OrderRecord) {
+    try {
+      applyLedger(await db.deleteOrder(item.id))
+      notify('接单记录已删除', async () => { applyLedger(await db.restoreOrder(item.id)) })
+    } catch (e) { notify(errorText(e), undefined, true) }
+  }
+  async function toggleStatus(item: OrderRecord) {
+    try {
+      applyLedger(await db.setOrderStatus(item.id, item.status === 'paid' ? 'pending' : 'paid'))
+    } catch (e) { notify(errorText(e), undefined, true) }
+  }
+  async function demo() {
+    setBusyDemo(true)
+    try { applyLedger(await db.seedDemoOrders()); notify('演示记录已写入账本') }
+    catch (e) { notify(errorText(e), undefined, true) }
+    finally { setBusyDemo(false) }
+  }
+  if (!ledger || !stats) return <main className="boot-screen"><Brand/><p role="status">{failure || '正在打开本地账本…'}</p>{failure && <button onClick={() => void refresh().catch(() => undefined)}>重新打开</button>}</main>
+  const inPeriod = records.filter(o => o.date >= stats.range.startDate && o.date <= stats.range.endDate)
+  const editOrder = (order: OrderRecord) => setModal({kind: 'order', order})
+  return <div className="app-shell">
+    <a className="skip-link" href="#main-content" onClick={e => {e.preventDefault(); document.getElementById('main-content')?.focus()}}>跳到主要内容</a>
+    {mobileMenu && <button className="mobile-shade" aria-label="收起导航" onClick={() => setMobileMenu(false)}/>}
+    <aside className={'sidebar' + (mobileMenu ? ' open' : '')}>
+      <div className="side-brand"><Brand/><button className="mobile-menu-close icon-btn" aria-label="收起导航" onClick={() => setMobileMenu(false)}><X size={20}/></button></div>
+      <nav aria-label="主导航"><div className="nav-label">工作台</div>
+        <button className={'nav-item' + (isHome ? ' active' : '')} aria-current={isHome ? 'page' : undefined} onClick={() => goto(overview)}><LayoutDashboard/>收入总览</button>
+        <button className={'nav-item' + (allRecords ? ' active' : '')} aria-current={allRecords ? 'page' : undefined} onClick={() => goto(ordersView)}><ReceiptText/>接单记录</button>
+        <div className="nav-separator"/><div className="nav-label with-action">接单类型<button className="icon-btn" title="添加接单类型" onClick={() => {setMobileMenu(false); setModal({kind: 'type'})}}><Plus size={16}/></button></div>
+        {activeTypes.map(t => <button key={t.id} className={'nav-item type-nav' + (type?.id === t.id ? ' active' : '')} aria-current={type?.id === t.id ? 'page' : undefined} onClick={() => goto(typeRoute(t.id))}><i className="dot" style={{background: t.color}}/>{t.name}</button>)}
+      </nav><LocalStatus/>
+    </aside>
+    <div className="workspace">
+      <header className="topbar">
+        <div className="crumb"><PanelLeft size={17}/><span>我的账本</span><ChevronRight size={13}/><strong>{title}</strong></div>
+        <div className="mobile-brand"><button className="icon-btn" aria-label="展开导航" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}><Menu size={20}/></button><Brand/></div>
+        <div className="topbar-tools"><span className="header-date"><CalendarDays size={15}/>{new Intl.DateTimeFormat('zh-CN', { year:'numeric', month:'long', day:'numeric', weekday:'short' }).format(new Date(today + 'T12:00:00'))}</span>
+          <div className="segmented theme-switch" aria-label="主题选择">{themes.map(({id, name, Icon}) => <button key={id} title={name} aria-label={name} aria-pressed={theme === id} onClick={() => changeSettings({theme: id})}><Icon size={16}/>{theme === id && <span>{name}</span>}</button>)}</div>
+        </div>
+      </header>
+      <main id="main-content" tabIndex={-1}>
+        {failure && <div className="inline-error" role="alert">{failure}</div>}
+        {type && <button className="back-link" onClick={() => goto(overview)}><ArrowLeft size={16}/>返回所有接单类型</button>}
+        <div className="page-heading"><div><div className="page-title">{type && <TypeBadge type={type}/>}<h1>{title}</h1></div>
+          <div className="date-range"><CalendarDays size={14}/>{stats.range.startDate} ~ {stats.range.endDate}</div></div>
+          <PeriodControl days={days} anchor={today} onChange={recentDays => changeSettings({recentDays})}/>
+        </div>
+        {isHome ? <>
+          <SummaryHero stats={stats} onAdd={() => add()}/>
+          <TypeGrid types={activeTypes} stats={stats} onOpen={id => goto(typeRoute(id))} onEdit={t => setModal({kind: 'type', type: t})} onAddOrder={add} onAddType={() => setModal({kind: 'type'})}/>
+          <div className="overview-panels"><RecentPanel orders={inPeriod} types={ledger.orderTypes} onAll={() => goto(ordersView)} onEdit={editOrder} onDemo={() => void demo()} busy={busyDemo} demoAvailable={records.length === 0 && activeTypes.length > 0}/>
+            <SharePanel stats={stats} types={ledger.orderTypes}/></div>
+        </> : <>
+          {type && <DetailCards stats={stats} type={type}/>}
+          <RecordList key={route} records={type ? records.filter(o => o.typeId === type.id) : records} types={ledger.orderTypes} range={stats.range} today={today} onAdd={d => add(type?.id, d)} onEdit={editOrder} onDelete={o => void removeOrder(o)} onToggle={o => void toggleStatus(o)}/>
+        </>}
+      </main>
+    </div>
+    <nav className="bottom-nav" aria-label="移动快捷导航"><button className={isHome ? 'chosen' : ''} onClick={() => goto(overview)}><LayoutDashboard size={20}/>收入总览</button>
+      <button className="bottom-add" onClick={() => add()}><i><Plus size={19}/></i>记一笔</button><button className={allRecords ? 'chosen' : ''} onClick={() => goto(ordersView)}><ReceiptText size={20}/>接单记录</button></nav>
+    {modal?.kind === 'order' && <OrderModal orderTypes={ledger.orderTypes} initialTypeId={modal.typeId} initialDate={modal.date} order={modal.order} onClose={() => setModal(null)} onSave={saveOrder}/>}
+    {modal?.kind === 'type' && <TypeModal type={modal.type} orderTypes={activeTypes} onClose={() => setModal(null)} onSave={saveType} onDelete={modal.type ? () => removeType(modal.type!) : undefined}/>}
+    <div className="toasts" aria-live="polite">{notices.map(n => <div key={n.id} className={'toast' + (n.error ? ' error' : '')}>{n.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{n.message}</span>{n.undo && <button onClick={() => {
+      setNotices(items => items.filter(item => item.id !== n.id))
+      void n.undo?.().then(() => notify('已撤销删除')).catch(e => notify(errorText(e), undefined, true))
+    }}>撤销</button>}</div>)}</div>
+  </div>
+}

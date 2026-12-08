@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { OrderInput } from '../domain/types'
+import { computeRecentWindowStats } from '../domain/stats'
+import * as db from '../storage/db'
+
+class TestStorage implements Storage {
+  private entries = new Map<string, string>()
+  get length() { return this.entries.size }
+  clear() { this.entries.clear() }
+  getItem(key: string) { return this.entries.get(key) ?? null }
+  key(index: number) { return [...this.entries.keys()][index] ?? null }
+  removeItem(key: string) { this.entries.delete(key) }
+  setItem(key: string, value: string) { this.entries.set(key, value) }
+}
+
+beforeEach(() => {
+  vi.stubGlobal('indexedDB', undefined)
+  vi.stubGlobal('localStorage', new TestStorage())
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const input: OrderInput = { typeId: 'type-ppt', date: '2024-02-29', amountCents: 1999, title: '封面', client: '', note: '', status: 'paid' }
+
+describe('本地降级存储', () => {
+  it('首次仅预置可编辑的类型，编辑、删除、恢复对刷新均生效', async () => {
+    const first = await db.loadLedger()
+    expect(first.orders).toEqual([])
+    expect(first.orderTypes.map(t => [t.name, t.color])).toEqual([
+      ['PPT单', '#39C5BB'], ['小程序单', '#E83E8C'], ['设计单', '#3B82F6'],
+    ])
+    const type = first.orderTypes[0]
+    await db.saveOrderType({ ...type, name: '演示文稿' }, type.id)
+    await db.deleteOrderType(type.id)
+    let saved = (await db.loadLedger()).orderTypes[0]
+    expect(saved.deletedAt).toBeTruthy()
+    expect(saved.name).toBe('演示文稿')
+    expect(saved.createdAt).toBe(type.createdAt)
+    expect(saved.updatedAt > type.updatedAt).toBe(true)
+    saved = (await db.restoreOrderType(type.id)).orderTypes[0]
+    expect(saved.deletedAt).toBeNull()
+  })
+
+  it('订单支持编辑、切换、删除和恢复，归档类型保留历史金额', async () => {
+    const saved = (await db.saveOrder(input)).orders[0]
+    const edited = { ...input, title: '版式精修', amountCents: 55000 }
+    await db.saveOrder(edited, saved.id)
+    await db.setOrderStatus(saved.id, 'pending')
+    const archived = await db.deleteOrderType(input.typeId)
+    expect(computeRecentWindowStats(archived.orders, archived.orderTypes, 1, input.typeId, input.date).pendingCents).toBe(55000)
+    await expect(db.saveOrder(input)).rejects.toThrow()
+    await db.deleteOrder(saved.id)
+    expect((await db.loadLedger()).orders[0].deletedAt).toBeTruthy()
+    const restored = (await db.restoreOrder(saved.id)).orders[0]
+    expect(restored).toMatchObject({ ...edited, id: saved.id, status: 'pending', deletedAt: null, createdAt: saved.createdAt })
+  })
+
+  it('新建插入与编辑移动均在一次写入中重排有效类型', async () => {
+    const { orderTypes: original } = await db.loadLedger()
+    const insert = await db.saveOrderType({ name: '插画', icon: 'palette', color: '#123456', sortOrder: 1 })
+    expect(insert.orderTypes.map(type => type.name)).toEqual(['PPT单', '插画', '小程序单', '设计单'])
+    expect(insert.orderTypes.map(type => type.sortOrder)).toEqual([0, 1, 2, 3])
+    expect(insert.orderTypes[2].updatedAt > original[1].updatedAt).toBe(true)
+    const last = insert.orderTypes[3]
+    await db.saveOrderType({ ...last, sortOrder: 0 }, last.id)
+    expect((await db.loadLedger()).orderTypes.map(type => type.name)).toEqual(['设计单', 'PPT单', '插画', '小程序单'])
+  })
+
+  it('用户主动加载且空账本才写入演示记录，重复点击不会重复入账', async () => {
+    await Promise.all([db.seedDemoOrders(), db.seedDemoOrders()])
+    const { orders } = await db.loadLedger()
+    expect(orders.length).toBeGreaterThan(1)
+    expect(new Set(orders.map(order => order.id)).size).toBe(orders.length)
+    expect(new Set(orders.map(order => order.status))).toEqual(new Set(['paid', 'pending']))
+  })
+
+  it('设置带有稳定身份和时间戳，支持局部更新、软删除与恢复', async () => {
+    const { settings } = await db.loadLedger()
+    await Promise.all([db.saveSettings({ theme: 'miku-dark' }), db.saveSettings({ recentDays: 45 })])
+    expect((await db.loadLedger()).settings).toMatchObject({ id: settings.id, createdAt: settings.createdAt, theme: 'miku-dark', recentDays: 45 })
+    await db.deleteSettings()
+    expect((await db.loadLedger()).settings.deletedAt).toBeTruthy()
+    expect((await db.restoreSettings()).settings.deletedAt).toBeNull()
+  })
+
+  it('两个标签的存储缓存短暂不同步也不会覆盖对方的记录', async () => {
+    await db.loadLedger()
+    const first = globalThis.localStorage
+    const second = new TestStorage()
+    const copyWrites = (source: Storage, target: Storage) => {
+      for (let i = 0; i < source.length; i++) {
+        const key = source.key(i)!
+        target.setItem(key, source.getItem(key)!)
+      }
+    }
+    copyWrites(first, second)
+    await db.saveOrder(input)
+    vi.stubGlobal('localStorage', second)
+    await db.saveSettings({ theme: 'minimal' })
+    copyWrites(second, first)
+    vi.stubGlobal('localStorage', first)
+    const ledger = await db.loadLedger()
+    expect(ledger.orders).toHaveLength(1)
+    expect(ledger.settings.theme).toBe('minimal')
+  })
+
+  it('验证失败不会写入一半的数据或使账本合计超出整数精度', async () => {
+    await db.saveOrder({ ...input, amountCents: Number.MAX_SAFE_INTEGER })
+    await expect(db.saveOrder({ ...input, amountCents: 1 })).rejects.toThrow()
+    await expect(db.saveOrder({ ...input, amountCents: -1 })).rejects.toThrow()
+    await expect(db.saveOrder({ ...input, date: '2024-02-30' })).rejects.toThrow()
+    expect((await db.loadLedger()).orders).toHaveLength(1)
+    await expect(db.saveSettings({ recentDays: -1 })).rejects.toThrow()
+    expect((await db.loadLedger()).settings.recentDays).toBe(30)
+  })
+})
