@@ -1,0 +1,10 @@
+services:
+  ledger:
+    build: ./server
+    ports: ["3939:3939"]
+    restart: unless-stopped
+    volumes:
+      - ledger-data:/data
+      - ${WEB_DIR:-./dist}:/app/web-pwa:ro
+volumes:
+  ledger-data:

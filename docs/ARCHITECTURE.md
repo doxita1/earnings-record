@@ -73,6 +73,8 @@ e:\AntiGravity-project\earings-recode/
 
 ## 4. 工程协作纪律（总参谋 Antigravity + Codex CLI）
 
+v0.2.0 实现：桌面、手机网页、Android 共享 IndexedDB 本地账本。未登录时不依赖网络；登录后按实体合并（较新 `updatedAt` 胜出，相同时间优先墓碑），以服务端单调序号而非设备时间增量拉取。Electron 同步中心与独立服务运行同一份 HTTP/SQLite 实现，但数据库独立；扫码仅选择地址，不传递会话。部署和备份见 `server/README.md`。
+
 - **开发执行引擎**：所有核心功能开发、迭代增强与缺陷修复通过 `codex exec -m gpt-6.2-astra -c model_reasoning_effort="ultra" -c service_tier="fast"` 下发精准任务单执行。
 - **每轮迭代强制验收门禁**：
   1. `npm test` 单元测试与同步集成测试 100% 通过；

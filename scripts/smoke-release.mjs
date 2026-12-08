@@ -74,6 +74,22 @@ async function verifyDesktop() {
     await page.getByRole('heading', { name: '收入总览' }).waitFor()
     assert.equal(await page.title(), 'MikuLedger · 接单账本')
     assert.ok(page.url().startsWith('file:'))
+    const hub = await page.evaluate(() => window.mikuDesktop.getSyncHubInfo())
+    assert.equal(hub.running, true, hub.error)
+    assert.equal(hub.localUrl, 'http://127.0.0.1:3939')
+    const health = await (await fetch(hub.localUrl + '/api/health')).json()
+    assert.equal(health.ok, true)
+    assert.equal(health.version, '0.2.0')
+    const home = await fetch(hub.localUrl)
+    assert.equal(home.status, 200)
+    assert.match(await home.text(), /MikuLedger/)
+    await page.locator('.sync-entry').click()
+    await page.getByRole('dialog').waitFor()
+    mkdirSync(path.join(root, '.qa-screenshots'), { recursive: true })
+    if(hub.lanUrls.length) await page.getByRole('img', { name: '手机访问二维码' }).waitFor()
+    await page.screenshot({ path: path.join(root, '.qa-screenshots/desktop-sync-hub.png'), animations: 'disabled' })
+    await page.getByRole('button', { name: '关闭弹窗' }).click()
+    console.log('已验证发布 EXE 的内置服务和 PWA 首页：', hub.localUrl, health)
     const state = await app.evaluate(({ app, BrowserWindow, Menu }) => {
       const win = BrowserWindow.getAllWindows()[0]
       return {

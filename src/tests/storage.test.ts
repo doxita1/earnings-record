@@ -22,6 +22,17 @@ afterEach(() => vi.unstubAllGlobals())
 const input: OrderInput = { typeId: 'type-ppt', date: '2024-02-29', amountCents: 1999, title: '封面', client: '', note: '', status: 'paid' }
 
 describe('本地降级存储', () => {
+  it('真实种子的基线、远端定制以及登录前账本在退出后均保留', async () => {
+    const seed = await db.loadLedger()
+    expect([...seed.orderTypes, seed.settings].map(item => item.updatedAt)).toEqual(Array(4).fill('1970-01-01T00:00:00.000Z'))
+    const local = await db.saveOrder(input)
+    const remote = { ...seed.settings, updatedAt: '2026-01-01T00:00:00.000Z', theme: 'minimal' as const }
+    await db.applyRemoteChanges({ orders: [], orderTypes: [], settings: [remote] })
+    db.saveSyncState({ ...db.emptySync, token: 'session', lastServerSeq: 42 })
+    db.saveSyncState({ ...db.emptySync })
+    expect(db.loadSyncState().lastServerSeq).toBe(0)
+    expect(await db.loadLedger()).toEqual({ ...local, settings: remote })
+  })
   it('首次仅预置可编辑的类型，编辑、删除、恢复对刷新均生效', async () => {
     const first = await db.loadLedger()
     expect(first.orders).toEqual([])

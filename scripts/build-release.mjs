@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const work = path.join(root, 'release-build')
 const releases = path.join(root, 'releases')
 const latest = path.join(releases, 'latest')
+if (existsSync(path.join(latest, 'server/data'))) throw new Error('检测到发布目录中的独立服务数据库。请停服并将 server/data 备份移出 latest，再重新打包。')
 const temp = path.join(work, 'temp')
 const electronCache = path.join(work, 'electron-cache')
 const builderCache = path.join(work, 'builder-cache')
@@ -127,7 +128,7 @@ async function publishDirectory() {
     if (!busyCodes.has(error.code) || existsSync(latest)) throw error
     mkdirSync(latest)
     try {
-      for (const item of ['windows', 'web-pwa', 'RELEASE_INFO.txt', '启动桌面版.bat']) {
+      for (const item of readdirSync(next)) {
         cpSync(path.join(next, item), path.join(latest, item), { recursive: true, errorOnExist: true, force: false })
       }
     } catch (copyError) {
@@ -146,6 +147,10 @@ try {
   accessSync(path.join(windows, 'MikuLedger.exe'))
   accessSync(path.join(windows, 'resources', 'app.asar'))
   accessSync(path.join(next, 'web-pwa', 'sw.js'))
+  mkdirSync(path.join(next,'server'))
+  for(const name of ['syncServer.mjs','winner.mjs','index.mjs','Dockerfile','README.md']) copyFileSync(path.join(root,'server',name),path.join(next,'server',name))
+  writeFileSync(path.join(next,'server','docker-compose.yml'),readFileSync(path.join(root,'docker-compose.yml'),'utf8').replace('build: ./server','build: .').replace('./dist','../web-pwa'))
+  writeFileSync(path.join(next,'启动手机同步服务.bat'),'@echo off\r\nif not defined DATA_DIR set "DATA_DIR=%~dp0..\\miku-sync-data"\r\nnode "%~dp0server\\index.mjs"\r\npause\r\n')
   writeFileSync(path.join(next, '启动桌面版.bat'), '@echo off\r\nstart "" "%~dp0windows\\MikuLedger.exe"\r\n')
   const info = [
     `MikuLedger · 接单账本 v${pkg.version}`,
@@ -156,6 +161,9 @@ try {
     '双击“启动桌面版.bat”或进入 windows 双击 MikuLedger.exe。请保留 windows 整个目录。',
     '',
     '手机与网页版',
+    '打开桌面侧栏“账号与同步”，手机连同一 Wi-Fi 扫码，登录同一中心的同一账号。',
+    '独立服务：安装 Node.js 24，关闭占用相同端口的内置中心，然后双击“启动手机同步服务.bat”。独立服务有自己的数据库。',
+    '公网部署参见 server/README.md；安卓 APK 请从 GitHub Actions 的 MikuLedger-android-debug.apk Artifact 或 v* Release 下载。',
     '将 web-pwa 整个目录托管到 HTTPS 静态站点（本机可使用 localhost）。',
     '首次联网打开后即可离线使用。在支持的手机浏览器中可选择“添加到主屏幕”。',
     '',

@@ -1,7 +1,7 @@
 {
   "name": "miku-ledger",
   "productName": "MikuLedger",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "本地优先的自由职业接单账本",
   "author": "MikuLedger",
@@ -15,13 +15,18 @@
     "release:local": "node scripts/build-release.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "lucide-react": "0.577.0",
+    "qrcode": "^1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "24.19.4",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",

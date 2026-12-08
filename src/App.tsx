@@ -5,7 +5,10 @@ import { computeRecentWindowStats } from './domain/stats'
 import type { OrderInput, OrderRecord, OrderType, TypeInput } from './domain/types'
 import * as db from './storage/db'
 import { Brand } from './components/Brand'
-import { DetailCards, LocalStatus, RecentPanel, SharePanel, SummaryHero, TypeBadge, TypeGrid } from './components/LedgerPanels'
+import { DetailCards, RecentPanel, SharePanel, SummaryHero, TypeBadge, TypeGrid } from './components/LedgerPanels'
+import { Cloud, CloudCheck, CloudOff, RefreshCw } from 'lucide-react'
+import { useSync } from './sync/useSync'
+import { SyncModal } from './components/SyncModal'
 import { PeriodControl } from './components/PeriodControl'
 import { RecordList } from './components/RecordList'
 import { OrderModal } from './components/OrderModal'
@@ -52,7 +55,10 @@ export default function App() {
       throw e
     }
   }, [])
+  const account=useSync(refresh)
+  const [syncOpen,openSync]=useState(false)
   function applyLedger(data: Ledger) {
+    account.dirty()
     generation.current++
     setLedger(data)
     setFailure('')
@@ -96,11 +102,13 @@ export default function App() {
       const element = e.target
       if (e.key === 'Escape') setMobileMenu(false)
       if (!ledger || modal || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || (element instanceof HTMLElement && (element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName)))) return
+      if (syncOpen) return
+      if (e.key.toLowerCase() === 's') { e.preventDefault(); if(account.state.user) void account.sync(); else openSync(true) }
       if (e.key.toLowerCase() === 'n') { e.preventDefault(); add() }
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [ledger, modal, add])
+  }, [ledger, modal, add, syncOpen, account.sync, account.state.user])
   async function saveOrder(input: OrderInput) {
     const editing = modal?.kind === 'order' ? modal.order : undefined
     applyLedger(await db.saveOrder(input, editing?.id))
@@ -151,13 +159,14 @@ export default function App() {
         <button className={'nav-item' + (allRecords ? ' active' : '')} aria-current={allRecords ? 'page' : undefined} onClick={() => goto(ordersView)}><ReceiptText/>接单记录</button>
         <div className="nav-separator"/><div className="nav-label with-action">接单类型<button className="icon-btn" title="添加接单类型" onClick={() => {setMobileMenu(false); setModal({kind: 'type'})}}><Plus size={16}/></button></div>
         {activeTypes.map(t => <button key={t.id} className={'nav-item type-nav' + (type?.id === t.id ? ' active' : '')} aria-current={type?.id === t.id ? 'page' : undefined} onClick={() => goto(typeRoute(t.id))}><i className="dot" style={{background: t.color}}/>{t.name}</button>)}
-      </nav><LocalStatus/>
+      </nav><div className="local-status"><Cloud size={18}/><button className="sync-entry" aria-label="账号与同步" onClick={()=>openSync(true)}><b>{account.state.user?.username??'本地模式'}</b><small>{account.status}</small></button>{account.state.user&&<button className="icon-btn" aria-label="立即同步" onClick={account.sync}><RefreshCw size={16} className={account.busy?'sync-spin':''}/></button>}</div>
     </aside>
     <div className="workspace">
       <header className="topbar">
         <div className="crumb"><PanelLeft size={17}/><span>我的账本</span><ChevronRight size={13}/><strong>{title}</strong></div>
         <div className="mobile-brand"><button className="icon-btn" aria-label="展开导航" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}><Menu size={20}/></button><Brand/></div>
         <div className="topbar-tools"><span className="header-date"><CalendarDays size={15}/>{new Intl.DateTimeFormat('zh-CN', { year:'numeric', month:'long', day:'numeric', weekday:'short' }).format(new Date(today + 'T12:00:00'))}</span>
+          <button className="icon-btn sync-mobile" aria-label={'账号与同步：'+account.status} onClick={()=>openSync(true)}>{account.busy?<RefreshCw className="sync-spin"/>:account.status==='待同步'?<CloudOff size={18}/>:account.state.user?<CloudCheck size={18}/>:<Cloud size={18}/>}</button>
           <div className="segmented theme-switch" aria-label="主题选择">{themes.map(({id, name, Icon}) => <button key={id} title={name} aria-label={name} aria-pressed={theme === id} onClick={() => changeSettings({theme: id})}><Icon size={16}/>{theme === id && <span>{name}</span>}</button>)}</div>
         </div>
       </header>
@@ -181,6 +190,7 @@ export default function App() {
     </div>
     <nav className="bottom-nav" aria-label="移动快捷导航"><button className={isHome ? 'chosen' : ''} onClick={() => goto(overview)}><LayoutDashboard size={20}/>收入总览</button>
       <button className="bottom-add" onClick={() => add()}><i><Plus size={19}/></i>记一笔</button><button className={allRecords ? 'chosen' : ''} onClick={() => goto(ordersView)}><ReceiptText size={20}/>接单记录</button></nav>
+    {syncOpen&&<SyncModal account={account} onClose={()=>openSync(false)}/>}
     {modal?.kind === 'order' && <OrderModal orderTypes={ledger.orderTypes} initialTypeId={modal.typeId} initialDate={modal.date} order={modal.order} onClose={() => setModal(null)} onSave={saveOrder}/>}
     {modal?.kind === 'type' && <TypeModal type={modal.type} orderTypes={activeTypes} onClose={() => setModal(null)} onSave={saveType} onDelete={modal.type ? () => removeType(modal.type!) : undefined}/>}
     <div className="toasts" aria-live="polite">{notices.map(n => <div key={n.id} className={'toast' + (n.error ? ' error' : '')}>{n.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{n.message}</span>{n.undo && <button onClick={() => {

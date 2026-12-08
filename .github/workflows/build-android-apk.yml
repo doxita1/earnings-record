@@ -1,0 +1,39 @@
+name: Android debug APK
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm ci
+        env: {ELECTRON_SKIP_BINARY_DOWNLOAD: '1'}
+      - run: npm test
+      - run: npm run build
+      - run: npx cap sync android
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 21}
+      - run: chmod +x gradlew && ./gradlew assembleDebug
+        working-directory: android
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk MikuLedger-android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: MikuLedger-android-debug.apk, path: MikuLedger-android-debug.apk}
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: apk
+    permissions: {contents: write}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: MikuLedger-android-debug.apk}
+      - env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" MikuLedger-android-debug.apk --repo "$GITHUB_REPOSITORY" --clobber

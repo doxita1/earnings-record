@@ -1,5 +1,6 @@
 import { getRecentDaysRange, getTodayDateString, shiftDateString } from '../domain/dateUtils'
 import { addCents } from '../domain/moneyUtils'
+import { mergeLedgerSnapshots, type SyncChanges } from '../domain/syncMerge'
 import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderInput, OrderRecord, OrderStatus, OrderType, SettingsPatch, TypeInput } from '../domain/types'
 
 const databaseName = 'miku-ledger'
@@ -19,15 +20,16 @@ function newId(): string {
 }
 
 function initialLedger(): LedgerSnapshot {
+  const seed = (id: string) => ({ id, createdAt: '1970-01-01T00:00:00.000Z', updatedAt: '1970-01-01T00:00:00.000Z', deletedAt: null })
   const defaults = [
     { id: 'type-ppt', name: 'PPT单', icon: 'presentation', color: '#39C5BB' },
     { id: 'type-miniapp', name: '小程序单', icon: 'code', color: '#E83E8C' },
     { id: 'type-design', name: '设计单', icon: 'palette', color: '#3B82F6' },
   ]
   return {
-    orderTypes: defaults.map((type, sortOrder) => ({ ...timestamps(type.id), ...type, sortOrder })),
+    orderTypes: defaults.map((type, sortOrder) => ({ ...seed(type.id), ...type, sortOrder })),
     orders: [],
-    settings: { ...timestamps(settingsId), theme: 'miku-light', recentDays: 30 },
+    settings: { ...seed(settingsId), theme: 'miku-light', recentDays: 30 },
   }
 }
 
@@ -220,6 +222,24 @@ async function access(change?: Mutation): Promise<LedgerSnapshot> {
 }
 
 export function loadLedger(): Promise<LedgerSnapshot> { return access() }
+
+export function applyRemoteChanges(changes: SyncChanges) {
+  return access(local => {
+    const merged = mergeLedgerSnapshots(local, changes)
+    const orders = new Set(local.orders), types = new Set(local.orderTypes)
+    return { orders: merged.orders.filter(item => !orders.has(item)), orderTypes: merged.orderTypes.filter(item => !types.has(item)), settings: merged.settings === local.settings ? undefined : merged.settings }
+  })
+}
+export interface SyncState {
+  serverUrl: string; token: string; user: { id: string; username: string; displayName: string } | null
+  lastServerSeq: number; lastSyncedAt: string | null; pendingSince: string | null
+}
+export const emptySync: SyncState = { serverUrl: '', token: '', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
+export const syncKey = 'miku-ledger.sync.v2'
+export function loadSyncState(): SyncState {
+  try { return { ...emptySync, ...JSON.parse(localStore()?.getItem(syncKey) ?? '{}') } } catch { return { ...emptySync } }
+}
+export function saveSyncState(state: SyncState) { localStore()?.setItem(syncKey, JSON.stringify(state)) }
 
 function existing<T extends LedgerEntity>(records: T[], id: string): T {
   const record = records.find(item => item.id === id)

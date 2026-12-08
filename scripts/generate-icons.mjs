@@ -90,6 +90,10 @@ function renderPng(size) {
 }
 
 for (const dir of ['public', 'build']) mkdirSync(new URL(dir, root), { recursive: true })
+for(const [density,size] of Object.entries({mdpi:48,hdpi:72,xhdpi:96,xxhdpi:144,xxxhdpi:192})){
+  const mip=new URL(`android/app/src/main/res/mipmap-${density}/`,root)
+  for(const icon of ['ic_launcher','ic_launcher_round','ic_launcher_foreground'])writeFileSync(new URL(icon+'.png',mip),renderPng(icon.endsWith('foreground')?size*2.25:size))
+}
 writeFileSync(new URL('public/icon.svg', root), svg)
 for (const size of [192, 512]) {
   const image = renderPng(size)
