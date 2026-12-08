@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs & local runnable releases (kept locally in releases/latest/)
+dist/
+dist-electron/
+releases/
+release-build/
+.vite/
+
+# Local databases & runtime data
+server/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Test & QA outputs
+test-results/
+playwright-report/
+.qa-screenshots/
+.codex-logs/
+
+# Android build artifacts (keep capacitor android project source)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+*.log
+.env
+.env.local
