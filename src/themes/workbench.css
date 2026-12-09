@@ -54,5 +54,5 @@
   .search-tools label { flex: 1 1 100%; }
   .search-tools label input { width: 100%; }
   .period-custom input { min-width: 44px; }
-  .local-status .sync-entry, .sync-body :is(summary, input:not([type=checkbox]), select) { min-height: 44px; }
+  .local-status .sync-entry { min-height: 44px; min-width: 44px; }
 }

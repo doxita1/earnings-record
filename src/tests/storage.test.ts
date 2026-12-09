@@ -24,6 +24,23 @@ afterEach(() => vi.unstubAllGlobals())
 const input: OrderInput = { typeId: 'type-ppt', date: '2024-02-29', amountCents: 1999, title: '封面', client: '', note: '', status: 'paid' }
 
 describe('本地降级存储', () => {
+  it('旧服务元信息迁移仅重置账号与游标，保留账目、待收款日、模板、主题和目标', async () => {
+    await db.saveOrder({ ...input, status:'pending', expectedPayDate:'2024-03-12' }, undefined, '模板')
+    const ledger = await db.saveSettings({ theme:'miku-dark',goalCents:120000,goalScope:'month' })
+    localStorage.setItem(db.syncKey, JSON.stringify({ serverUrl:'http://old.example.test',token:'e'.repeat(64),
+      syncVersion:3,lastServerSeq:22,user:{ id:'old', username:'old',displayName:'旧账本' } }))
+    expect(db.loadSyncState()).toEqual(db.emptySync)
+    expect(localStorage.getItem(db.syncKey)).toBeNull()
+    expect(await db.loadLedger()).toEqual(ledger)
+  })
+  it('服从云端已裁决的相同时间戳冲突，仍保留本机较新的编辑', async () => {
+    const local = (await db.saveOrder({ ...input, title:'Z' })).orders[0]
+    const remote = { ...local, title:'A' }
+    const changes = { orders:[remote],orderTypes:[],settings:[] }
+    expect((await db.applyRemoteChanges(changes)).orders[0]).toEqual(remote)
+    const edited = await db.saveOrder({ ...input, title:'最新编辑' },local.id)
+    expect(await db.applyRemoteChanges(changes)).toEqual(edited)
+  })
   it('保存、修改、清除预计收款日，输入非法日期时整笔回滚', async () => {
     const scheduled = await db.saveOrder({...input, status:'pending', expectedPayDate:'2024-03-07'})
     const order = scheduled.orders[0]
@@ -93,7 +110,7 @@ describe('本地降级存储', () => {
     const local = await db.saveOrder(input)
     const remote = { ...seed.settings, updatedAt: '2026-01-01T00:00:00.000Z', theme: 'minimal' as const }
     await db.applyRemoteChanges({ orders: [], orderTypes: [], settings: [remote] })
-    db.saveSyncState({ ...db.emptySync, token: 'session', lastServerSeq: 42 })
+    db.saveSyncState({ ...db.emptySync, user: { id: 'test-id', email: 'test@example.test', displayName: '本地' }, lastServerSeq: 42 })
     db.saveSyncState({ ...db.emptySync })
     expect(db.loadSyncState().lastServerSeq).toBe(0)
     expect(await db.loadLedger()).toEqual({ ...local, settings: remote })

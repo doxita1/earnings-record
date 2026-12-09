@@ -1,6 +1,6 @@
 'use strict'
 
-const { app, BrowserWindow, Menu, screen, ipcMain } = require('electron')
+const { app, BrowserWindow, Menu, screen } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -8,22 +8,6 @@ const { pathToFileURL } = require('node:url')
 app.commandLine.appendSwitch('lang', 'zh-CN')
 const indexPath = path.join(__dirname, '..', 'dist', 'index.html')
 const stateFile = () => path.join(app.getPath('userData'), 'window-state.json')
-let hub, enabled=true, failure='', operations=Promise.resolve()
-const hubConfig=()=>path.join(app.getPath('userData'),'hub-config.json')
-const info=()=>({enabled,running:!!hub,port:hub?.port??null,localUrl:hub?.localUrl??'',lanUrls:hub?.lanUrls??[],error:failure})
-async function configure(value,persist){
-  enabled=value;failure=''
-  try {
-    if(persist) fs.writeFileSync(hubConfig(),JSON.stringify({enabled}))
-    if(!enabled && hub){await hub.close();hub=null}
-    if(enabled && !hub){
-      const {createSyncServer}=app.isPackaged?await import(pathToFileURL(path.join(process.resourcesPath,'server','syncServer.mjs')).href):await import('../server/syncServer.mjs')
-      const options={dbPath:path.join(app.getPath('userData'),'sync-hub.db'),staticDir:path.dirname(indexPath),host:'0.0.0.0'}
-      try{hub=await createSyncServer({...options,port:3939})}catch(error){if(error.code!=='EADDRINUSE')throw error;hub=await createSyncServer({...options,port:0})}
-    }
-  }catch(error){failure=error.message}
-  return info()
-}
 
 function getInitialState() {
   const defaults = { width: 1280, height: 840, maximized: false }
@@ -53,7 +37,6 @@ function createWindow() {
     backgroundColor: '#F3FBF9',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -99,12 +82,7 @@ if (app.requestSingleInstanceLock()) {
     if (win.isMinimized()) win.restore()
     win.focus()
   })
-  app.whenReady().then(async () => {
-    try{enabled=JSON.parse(fs.readFileSync(hubConfig(),'utf8')).enabled!==false}catch{}
-    await configure(enabled,false)
-    const trusted=event=>{if(event.senderFrame?.url!==pathToFileURL(indexPath).href && event.senderFrame?.url.split('#')[0]!==pathToFileURL(indexPath).href)throw Error('Invalid sender')}
-    ipcMain.handle('hub:info',event=>{trusted(event);return info()})
-    ipcMain.handle('hub:set',(event,value)=>{trusted(event);if(typeof value!=='boolean')throw Error('Invalid setting');return operations=operations.then(()=>configure(value,true))})
+  app.whenReady().then(() => {
     Menu.setApplicationMenu(null)
     createWindow()
   })

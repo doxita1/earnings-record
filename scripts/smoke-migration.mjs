@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mockSupabase } from './mock-supabase.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const results = path.join(root, 'test-results')
@@ -88,14 +89,16 @@ const port = server.httpServer.address().port
 const url = 'http://127.0.0.1:' + port
 let browser
 try {
-  const executablePath = [process.env.MIKU_CHROME_PATH, chromium.executablePath(),
-    'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']
-    .find(file => file && existsSync(file))
+  const executablePath = process.env.MIKU_CHROME_PATH || (!existsSync(chromium.executablePath()) ?
+    ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']
+      .find(file => existsSync(file)) : undefined)
   browser = await chromium.launch({ executablePath, env: workingEnv })
   const errors = []
+  const cloud = mockSupabase()
   async function device(date) {
     const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'Asia/Shanghai',
       viewport: { width: 1440, height: 900 }, locale: 'zh-CN', reducedMotion: 'reduce' })
+    await cloud.install(context, url)
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(error.message))
     page.setDefaultTimeout(8000)
@@ -134,7 +137,7 @@ try {
   await other.context().close()
 
   await server.close()
-  server = await createServer({ root, cacheDir: path.join(scratch, 'vite'), logLevel: 'error',
+  server = await createServer({ root, cacheDir: path.join(scratch, 'vite'), logLevel: 'error', optimizeDeps: { entries: ['index.html'] },
     server: { host: '127.0.0.1', port, strictPort: true, hmr: false } })
   await server.listen()
   await main.clock.setFixedTime(new Date('2026-06-04T08:00:00Z'))
@@ -175,6 +178,7 @@ try {
   assert.deepEqual(finalBackup.templates, merged.templates)
   assert.deepEqual(finalBackup.settings, preferences(merged))
   assert.deepEqual(errors, [])
+  assert.deepEqual(cloud.errors, [])
   console.log('真实 v0.3.0 账本升级通过。IndexedDB 原记录、类型、删除标记、时间戳、偏好逐字段一致；升级后订单和模板原子保存；另一台旧版设备的原始备份可重复合并，月目标和模板在刷新、再导出后保持一致。')
 } finally {
   await browser?.close()

@@ -271,15 +271,24 @@ export function importBackupSnapshot(snapshot: LedgerSnapshot | string) {
   return mergeChanges(snapshot)
 }
 
-export function applyRemoteChanges(changes: IncomingChanges) { return mergeChanges(changes) }
+export function applyRemoteChanges(changes: IncomingChanges, isCurrent = () => true) {
+  return mergeChanges(changes, isCurrent)
+}
 
-function mergeChanges(changes: IncomingChanges | LedgerSnapshot | string) {
+function mergeChanges(changes: IncomingChanges | LedgerSnapshot | string, isCurrent?: () => boolean) {
   return access((local, hasGoal) => {
+    // Check inside the write transaction as logout can race a queued database operation.
+    if (isCurrent && !isCurrent()) return {}
     const source = typeof changes === 'string' ? readBackup(changes, local.settings, local.orders) : {snapshot:changes, hasGoal:undefined}
     const incoming = source.snapshot
     const settings = Array.isArray(incoming.settings) ? incoming.settings : [incoming.settings]
     const incomingHasGoal = source.hasGoal ?? settings.some(item => item.goalCents !== undefined || item.goalScope !== undefined)
-    const merged = mergeLedgerSnapshots(local, incoming, hasGoal || !incomingHasGoal)
+    // sync_ledger fills omitted goal fields with 0/recent. That round trip does not
+    // turn an untouched goal into an instruction to clear another device's goal.
+    const initializeGoal = isCurrent
+      ? settings.some(item => (item.goalCents ?? 0) > 0 || item.goalScope === 'month')
+      : incomingHasGoal
+    const merged = mergeLedgerSnapshots(local, incoming, hasGoal || !incomingHasGoal, !!isCurrent)
     merged.orders.reduce((total,order)=>order.deletedAt ? total : addCents(total,order.amountCents),0)
     const orders = new Set(local.orders), types = new Set(local.orderTypes), templates = new Set(local.templates)
     return {
@@ -287,22 +296,36 @@ function mergeChanges(changes: IncomingChanges | LedgerSnapshot | string) {
       orderTypes: merged.orderTypes.filter(item => !types.has(item)),
       templates: merged.templates.filter(item => !templates.has(item)),
       settings: merged.settings === local.settings ? undefined : merged.settings,
-      hasGoal: incomingHasGoal,
+      hasGoal: initializeGoal,
     }
   })
 }
 export interface SyncState {
-  syncVersion: number
-  serverUrl: string; token: string; user: { id: string; username: string; displayName: string } | null
-  lastServerSeq: number; lastSyncedAt: string | null; pendingSince: string | null
+  provider: 'supabase'
+  user: SyncUser | null
+  lastServerSeq: number
+  lastSyncedAt: string | null
+  pendingSince: string | null
 }
-export const emptySync: SyncState = { syncVersion: 3, serverUrl: '', token: '', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
+export interface SyncUser { id: string; email: string; displayName: string }
+export const emptySync: SyncState = { provider: 'supabase', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
 export const syncKey = 'miku-ledger.sync.v2'
 export function loadSyncState(): SyncState {
   try {
-    const saved = JSON.parse(localStore()?.getItem(syncKey) ?? '{}')
-    // Older clients advanced past changes to stores they could not read. Pull those once on upgrade.
-    return { ...emptySync, ...saved, syncVersion: 3, lastServerSeq: saved.syncVersion === 3 ? saved.lastServerSeq ?? 0 : 0 }
+    const storage = localStore()
+    const saved = JSON.parse(storage?.getItem(syncKey) ?? 'null')
+    if (saved?.provider !== 'supabase') {
+      if (saved) storage?.removeItem(syncKey)
+      return { ...emptySync }
+    }
+    const { user, lastServerSeq, lastSyncedAt, pendingSince } = saved
+    if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' || typeof user.displayName !== 'string') return { ...emptySync }
+    return {
+      provider: 'supabase', user: { id: user.id, email: user.email, displayName: user.displayName },
+      lastServerSeq: Number.isSafeInteger(lastServerSeq) && lastServerSeq >= 0 ? lastServerSeq : 0,
+      lastSyncedAt: typeof lastSyncedAt === 'string' && Number.isFinite(Date.parse(lastSyncedAt)) ? lastSyncedAt : null,
+      pendingSince: typeof pendingSince === 'string' && Number.isFinite(Date.parse(pendingSince)) ? pendingSince : null,
+    }
   } catch { return { ...emptySync } }
 }
 export function saveSyncState(state: SyncState) { localStore()?.setItem(syncKey, JSON.stringify(state)) }

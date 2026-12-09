@@ -9,10 +9,6 @@ files:
   - electron/**/*
   - "!node_modules/**/*"
 asar: true
-extraResources:
-  - from: server
-    to: server
-    filter: ['*.mjs']
 npmRebuild: false
 win:
   target: dir

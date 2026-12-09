@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mockSupabase } from './mock-supabase.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const screenshots = path.join(root, '.qa-screenshots')
@@ -14,11 +15,13 @@ const server = process.argv[2] ? undefined : await preview({
   configFile: false, root, preview: {host: '127.0.0.1', port: 0, open: false},
 })
 const target = process.argv[2] ?? 'http://127.0.0.1:' + server.httpServer.address().port + '/'
+const cloud = mockSupabase({ now: () => new Date('2026-12-08T10:20:00Z') })
 let browser
 try {
   browser = await chromium.launch({headless: true, env: {...process.env, LOCALAPPDATA: temp, APPDATA: temp}})
   for (const [name, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]]) {
-    const context = await browser.newContext({viewport: {width, height}, locale: 'en-US', timezoneId: 'Asia/Shanghai', isMobile: name === 'mobile', hasTouch: name === 'mobile'})
+    const context = await browser.newContext({serviceWorkers: 'block', viewport: {width, height}, locale: 'en-US', timezoneId: 'Asia/Shanghai', isMobile: name === 'mobile', hasTouch: name === 'mobile'})
+    await cloud.install(context, target)
     const page = await context.newPage()
     const pageErrors = []
     page.on('pageerror', e => pageErrors.push(e.message))
@@ -77,9 +80,16 @@ try {
     await page.evaluate(()=>location.hash='#/overview');await button('查看PPT单详情').click();await page.getByLabel('收入趋势柱状图').waitFor();await snap('detail-trend')
     const last=page.locator('.trend svg g').last();await last.click();if(name==='mobile')await button('查看当天记录').click();assert.equal(await page.getByLabel('筛选具体日期').inputValue(),'2026-12-08')
     if(name==='desktop'){
-      await page.evaluate(()=>localStorage.setItem('miku-ledger.sync.v2',JSON.stringify({user:{username:'qa',displayName:'验收'},lastSyncedAt:'2026-12-08T10:20:00Z'})))
-      await page.reload();await button('账号与同步').click();await page.getByText('上次同步：2026/12/08 18:20:00',{exact:true}).waitFor()
+      await page.evaluate(()=>localStorage.setItem('miku-ledger.sync.v2',JSON.stringify({user:{id:'qa',username:'qa',displayName:'验收'},serverUrl:'https://old.example.test',token:'a'.repeat(64),lastServerSeq:98})))
+      await page.reload()
+      await button('账号与同步').click()
+      await button('登录并同步').waitFor()
+      await button('注册').click()
+      await page.getByLabel('邮箱', {exact:true}).fill('locale@example.test')
+      await page.getByLabel('密码', {exact:true}).fill('sample-password')
+      await button('注册并同步').click()
+      await page.getByRole('dialog').getByText(/2026\/12\/08 18:20:00/).waitFor()
     }
-    assert.deepEqual(pageErrors,[]);await context.close();console.log(name+' iteration 3 passed')
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(cloud.errors,[]);await context.close();console.log(name+' iteration 3 passed')
   }
 }finally{await browser?.close();await server?.close()}

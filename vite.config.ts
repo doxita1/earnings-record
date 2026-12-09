@@ -41,5 +41,10 @@ function offlineAssets(): Plugin {
 
 export default defineConfig({
   base: './',
+  build: {
+    rolldownOptions: {
+      output: { codeSplitting: { groups: [{ name: 'supabase', test: /node_modules[\\/]@supabase[\\/]/ }] } },
+    },
+  },
   plugins: [react(), tailwindcss(), offlineAssets()],
 })

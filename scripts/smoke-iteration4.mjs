@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createSyncServer } from '../server/syncServer.mjs'
+import { mockSupabase } from './mock-supabase.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const screenshots = path.join(root, '.qa-screenshots')
@@ -32,7 +33,9 @@ async function screenshot(page, mobile, view) {
 async function exerciseLedger(mobile) {
   const width = mobile ? 390 : 1440, height = mobile ? 844 : 900
   const context = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile,
-    timezoneId: 'Asia/Shanghai', locale: 'zh-CN' })
+    serviceWorkers: 'block', timezoneId: 'Asia/Shanghai', locale: 'zh-CN' })
+  const cloud = mockSupabase()
+  await cloud.install(context, hub.localUrl)
   const page = await context.newPage()
   if (mobile) await page.emulateMedia({ reducedMotion: 'reduce' })
   const errors = []
@@ -187,6 +190,7 @@ async function exerciseLedger(mobile) {
   await search.fill('统一封面')
   assert.match(await page.locator('.search-tools strong').innerText(), /共 2 单.*600.00/)
   assert.deepEqual(errors, [])
+  assert.deepEqual(cloud.errors, [])
   console.log((mobile ? '390×844' : '1440×900') + ' 模板、客户、目标、主题、快捷键和布局通过')
   await context.close()
 }

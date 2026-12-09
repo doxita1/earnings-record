@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mockSupabase } from './mock-supabase.mjs'
 
 // Run from a clean checkout after npm install: node scripts/check-forms.mjs
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -14,14 +15,14 @@ for (const key of ['TMP', 'TEMP', 'TMPDIR']) process.env[key] = tmp
 const { createServer } = await import('vite')
 const { chromium } = await import('playwright')
 const candidates = [
-  process.env.MIKU_CHROME_PATH,
-  chromium.executablePath(),
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
 ]
-const executablePath = candidates.find((path) => path && existsSync(path))
+const executablePath = process.env.MIKU_CHROME_PATH || (!existsSync(chromium.executablePath()) ?
+  candidates.find((path) => existsSync(path)) : undefined)
 const server = await createServer({
   root, cacheDir: resolve(working, 'vite'), logLevel: 'error',
+  optimizeDeps: { entries: ['index.html'], force: true },
   server: { host: '127.0.0.1', port: 0, hmr: false },
 })
 let browser
@@ -35,13 +36,16 @@ try {
   })
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
-    locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce',
+    locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce', serviceWorkers: 'block',
   })
+  const appUrl = 'http://127.0.0.1:' + address.port
+  const cloud = mockSupabase()
+  await cloud.install(context, appUrl)
   const page = await context.newPage()
   const uncaught = []
   page.on('pageerror', (error) => uncaught.push(error.message))
   page.setDefaultTimeout(10_000)
-  await page.goto('http://127.0.0.1:' + address.port)
+  await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
   const button = (name) => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')
   const inDialog = (name) => dialog.getByRole('button', { name, exact: true })
@@ -158,6 +162,7 @@ try {
   await page.mouse.click(5, 5)
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(uncaught, [])
+  assert.deepEqual(cloud.errors, [])
   console.log('表单验证通过：类型创建、图标与颜色、金额精度、日期速选、编辑取消、状态切换、刷新持久化、按天筛选、删除与撤销。已验证手机触控区、桌面键盘与三种主题。')
 } finally {
   await browser?.close()

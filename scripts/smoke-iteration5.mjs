@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createSyncServer } from '../server/syncServer.mjs'
+import { preview } from 'vite'
+import { mockSupabase } from './mock-supabase.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const screenshots = path.join(root, '.qa-screenshots')
@@ -10,7 +11,10 @@ const scratch = path.join(root, 'test-results', 'iteration5')
 await Promise.all([mkdir(screenshots, { recursive: true }), mkdir(scratch, { recursive: true })])
 for (const key of ['TMP', 'TEMP', 'TMPDIR']) process.env[key] = scratch
 const { chromium } = await import('playwright')
-const hub = await createSyncServer({ port: 0, dbPath: ':memory:', staticDir: path.join(root, 'dist') })
+const server = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port: 0 } })
+const appUrl = 'http://127.0.0.1:' + server.httpServer.address().port
+const fixed = new Date('2026-12-08T10:00:00Z')
+const cloud = mockSupabase({ now: () => fixed })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const today = '2026-12-08'
 const yesterday = '2026-12-07'
@@ -80,15 +84,16 @@ async function exercise(browser, mobile, theme, themeId) {
   const profile = mobile ? 'mobile' : 'desktop'
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
-    isMobile: mobile, hasTouch: mobile, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce',
+    isMobile: mobile, hasTouch: mobile, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce', serviceWorkers: 'block',
   })
   try {
+    const offline = await cloud.install(context, appUrl)
     const page = await context.newPage()
     page.setDefaultTimeout(6500)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.clock.setFixedTime(new Date('2026-12-08T10:00:00Z'))
-    await page.goto(hub.localUrl)
+    await page.clock.setFixedTime(fixed)
+    await page.goto(appUrl)
     await button(page, theme).click()
     await page.waitForFunction(id => document.documentElement.dataset.theme === id, themeId)
     const dialog = page.getByRole('dialog')
@@ -98,41 +103,24 @@ async function exercise(browser, mobile, theme, themeId) {
         animations: 'disabled', style: '.toasts{visibility:hidden}' })
     }
     const openAccount = () => page.locator(mobile ? '.sync-mobile' : '.sync-entry').click()
-    const address = dialog.getByLabel('服务器 URL')
-    const username = profile + '-' + themeId
+    const email = profile + '-' + themeId + '@example.test'
     const password = 'sample-original'
     const nextPassword = 'sample-updated'
 
     await verifyLayout(page)
     await openAccount()
-    await dialog.locator('summary').filter({ hasText: '同步服务器地址' }).click()
-    await address.fill('无效地址')
-    await dialog.getByLabel('用户名').fill(username)
+    assert.doesNotMatch(await dialog.textContent(), /服务器|URL|局域网|扫码|测试连接/i)
+    await dialog.getByLabel('邮箱', { exact: true }).fill(email)
     await dialog.getByLabel('密码', { exact: true }).fill(password)
     const feedback = dialog.locator('[role=status],[role=alert]')
-    await button(dialog, '测试连接').click()
-    await feedback.filter({ hasText: /地址/ }).waitFor()
-    await address.fill(hub.localUrl)
-    await button(dialog, '测试连接').click()
-    await feedback.filter({ hasText: /连接成功/ }).waitFor()
-    await address.fill('无效地址')
+    await offline(true)
     await button(dialog, '登录并同步').click()
-    await feedback.filter({ hasText: /地址/ }).waitFor()
-
-    await address.fill(hub.localUrl)
-    await context.setOffline(true)
-    for (const [action, route] of [['测试连接', 'health'], ['登录并同步', 'auth/login']]) {
-      await Promise.all([
-        page.waitForEvent('requestfailed', request => request.url() === hub.localUrl + '/api/' + route),
-        button(dialog, action).click(),
-      ])
-      await feedback.filter({ hasText: /网络|无法连接|连接失败|连接不到/ }).waitFor()
-      assert.doesNotMatch(await feedback.innerText(), /Failed to fetch|TypeError|NetworkError|stack/i)
-    }
+    await feedback.filter({ hasText: /当前无法连接云端/ }).waitFor()
+    assert.doesNotMatch(await feedback.innerText(), /Failed to fetch|TypeError|NetworkError|stack/i)
     if (themeId === 'miku-light') await capture('offline')
     await button(dialog, '关闭弹窗').click()
     await record(page, { ...original, type: 'PPT单', date: yesterday, pending: true })
-    await context.setOffline(false)
+    await offline(false)
     await record(page, { type: '设计单', date: today, amount: '100', title: '海报排版' })
     await record(page, { type: 'PPT单', date: '2026-08-01', amount: '80', title: '往期汇报' })
 
@@ -188,15 +176,12 @@ async function exercise(browser, mobile, theme, themeId) {
 
     await openAccount()
     await button(dialog, '注册').click()
-    await dialog.getByLabel('用户名').fill(username)
+    await dialog.getByLabel('邮箱', { exact: true }).fill(email)
     await dialog.getByLabel('密码', { exact: true }).fill(password)
     await button(dialog, '注册并同步').click()
     const change = button(dialog, '修改密码')
     await change.waitFor()
     assert.equal(await change.getAttribute('aria-expanded'), 'false')
-    const login = await context.request.post(hub.localUrl + '/api/auth/login', { data: { username, password } })
-    assert.equal(login.status(), 200)
-    const otherDevice = (await login.json()).token
     await change.click()
     await capture('password')
     await dialog.getByLabel('原密码', { exact: true }).fill('wrong-password')
@@ -208,13 +193,13 @@ async function exercise(browser, mobile, theme, themeId) {
     await button(dialog, '保存新密码').click()
     await page.locator('.toast').filter({ hasText: /密码已修改/ }).waitFor()
     assert.equal(await change.getAttribute('aria-expanded'), 'false')
-    const stale = await context.request.get(hub.localUrl + '/api/auth/me', { headers: { Authorization: 'Bearer ' + otherDevice } })
-    assert.equal(stale.status(), 401)
+    assert.ok(cloud.calls.some(call => call.email === email && call.scope === 'others'))
     await Promise.all([
-      page.waitForResponse(response => response.url() === hub.localUrl + '/api/sync' && response.status() === 200),
+      page.waitForResponse(response => response.url().endsWith('/rest/v1/rpc/sync_ledger') && response.status() === 200),
       button(dialog, '立即同步').click(),
     ])
     assert.deepEqual(errors, [])
+    assert.deepEqual(cloud.errors, [])
     console.log(profile, theme, '通过离线录单、复制、范围与类型导出、改密和会话校验')
   } finally {
     await context.close()
@@ -231,5 +216,5 @@ try {
   }
 } finally {
   await browser?.close()
-  await hub.close()
+  await server.close()
 }

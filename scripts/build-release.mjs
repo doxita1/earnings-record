@@ -1,20 +1,18 @@
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
-  accessSync, copyFileSync, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync,
+  accessSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync,
   readFileSync, readdirSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { rename } from 'node:fs/promises'
-import { setTimeout as delay } from 'node:timers/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 if (process.platform !== 'win32') throw new Error('请在 Windows 上生成本机桌面发布包。')
-const root = fileURLToPath(new URL('../', import.meta.url))
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)))
 const work = path.join(root, 'release-build')
 const releases = path.join(root, 'releases')
 const latest = path.join(releases, 'latest')
-if (existsSync(path.join(latest, 'server/data'))) throw new Error('检测到发布目录中的独立服务数据库。请停服并将 server/data 备份移出 latest，再重新打包。')
+
 const temp = path.join(work, 'temp')
 const electronCache = path.join(work, 'electron-cache')
 const builderCache = path.join(work, 'builder-cache')
@@ -58,139 +56,113 @@ run('node_modules/vite/bin/vite.js', 'build')
 run('node_modules/electron/install.js')
 run('node_modules/electron-builder/cli.js', '--win', 'dir', '--publish', 'never')
 
-// Publish only a complete release. Keep the previous release available on packaging failure.
+// Prepare a complete release before changing the directory a user launches.
 const staging = mkdtempSync(path.join(releases, '.staging-'))
-const previous = path.join(staging, 'previous')
 const next = path.join(staging, 'next')
-const windows = path.join(next, 'windows')
-function assertUnder(directory, child) {
-  const relative = path.relative(path.resolve(directory), path.resolve(child))
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('发布目录超出工作区。')
-}
-assertUnder(root, releases)
-assertUnder(releases, staging)
-assertUnder(releases, latest)
-assertUnder(staging, previous)
+const previous = path.join(staging, 'previous')
+const versioned = path.join(releases, 'v' + pkg.version)
 const busyCodes = new Set(['EBUSY', 'EACCES', 'EPERM'])
-async function moveDirectory(source, destination) {
-  assertUnder(releases, source)
-  assertUnder(releases, destination)
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rename(source, destination)
-      return
-    } catch (error) {
-      if (!busyCodes.has(error.code) || attempt >= 6) throw error
-      await delay(Math.min(1000, 100 * (attempt + 1)))
-    }
-  }
+function checkPath(file) {
+  const relative = path.relative(releases, path.resolve(file))
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw Error('发布目录超出工作区。')
 }
+for (const dir of [staging, next, previous, latest, versioned]) checkPath(dir)
 
-async function checksum(file) {
-  const hash = createHash('sha256')
-  for await (const bytes of createReadStream(file)) hash.update(bytes)
-  return hash.digest('hex')
-}
-
-// A directory watcher can forbid renaming latest while allowing file updates. Back up
-// that release first, update changed files only, and restore the backup on failure.
-async function mirrorContents(source, target) {
-  assertUnder(releases, source)
-  assertUnder(releases, target)
-  const entries = readdirSync(source, { withFileTypes: true })
-  const names = new Set(entries.map(entry => entry.name))
-  for (const item of entries) {
-    const from = path.join(source, item.name)
-    const to = path.join(target, item.name)
-    const old = existsSync(to) ? lstatSync(to) : undefined
-    if (item.isSymbolicLink() || old?.isSymbolicLink()) throw new Error('发布目录中不支持符号链接。')
-    if (item.isDirectory()) {
-      if (old && !old.isDirectory()) rmSync(to)
-      mkdirSync(to, { recursive: true })
-      await mirrorContents(from, to)
-    } else {
-      if (old?.isFile() && old.size === lstatSync(from).size && await checksum(from) === await checksum(to)) continue
-      if (old?.isDirectory()) rmSync(to, { recursive: true, maxRetries: 5 })
-      copyFileSync(from, to)
-    }
-  }
-  for (const name of readdirSync(target)) {
-    if (!names.has(name)) rmSync(path.join(target, name), { recursive: true, force: true, maxRetries: 5 })
-  }
-}
-
-async function publishDirectory() {
+function inUse(directory) {
+  const exe = path.join(directory, 'windows', 'MikuLedger.exe')
+  if (!existsSync(exe)) return false
   try {
-    await moveDirectory(next, latest)
+    // Windows refuses write access to a mapped executable. Do not move its parent.
+    closeSync(openSync(exe, 'r+'))
+    return false
   } catch (error) {
-    // Windows virus scanners may keep a handle on a newly copied EXE without delete sharing.
-    // Copying remains possible in that case. Never merge into another existing release.
-    if (!busyCodes.has(error.code) || existsSync(latest)) throw error
-    mkdirSync(latest)
-    try {
-      for (const item of readdirSync(next)) {
-        cpSync(path.join(next, item), path.join(latest, item), { recursive: true, errorOnExist: true, force: false })
-      }
-    } catch (copyError) {
-      rmSync(latest, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
-      throw copyError
-    }
+    if (busyCodes.has(error.code)) return true
+    throw error
   }
 }
-let preservePrevious = false
-let updateInPlace = false
+
+function copyAndroidPackage() {
+  const out = path.join(root, 'android/app/build/outputs/apk/debug')
+  const metadata = path.join(out, 'output-metadata.json')
+  if (!existsSync(metadata)) return false
+  const artifact = JSON.parse(readFileSync(metadata, 'utf8')).elements.find(item => item.versionName === pkg.version)
+  if (!artifact) return false
+  const apk = path.join(out, artifact.outputFile)
+  const dist = path.join(root, 'dist')
+  // Windows ships bsdtar, which can read ZIP/APK entries without unpacking them to disk.
+  const listing = spawnSync('tar', ['-tf', apk], { encoding: 'utf8' })
+  if (listing.status !== 0) throw Error('无法读取 Android APK。')
+  const prefix = 'assets/public/'
+  const names = listing.stdout.split(/\r?\n/).filter(name => name.startsWith(prefix) && !name.endsWith('/')).map(name => name.slice(prefix.length)).sort()
+  const expected = readdirSync(dist, { recursive: true, withFileTypes: true }).filter(file => file.isFile())
+    .map(file => path.relative(dist, path.join(file.parentPath, file.name)).split(path.sep).join('/')).sort()
+  const matches = JSON.stringify(names) === JSON.stringify(expected) && names.every(name => {
+    const bytes = spawnSync('tar', ['-xOf', apk, prefix + name], { maxBuffer: 64 * 1024 * 1024 })
+    return bytes.status === 0 && readFileSync(path.join(dist, name)).equals(bytes.stdout)
+  })
+  if (!matches) throw Error('Android APK 中的网页资源与当前构建不一致。请同步 Capacitor 并重新构建 APK。')
+  mkdirSync(path.join(next, 'android'))
+  copyFileSync(apk, path.join(next, 'android', `MikuLedger-v${pkg.version}-android.apk`))
+  return true
+}
+
+async function publish(directory) {
+  if (existsSync(directory)) {
+    if (existsSync(path.join(directory, 'server/data')) || inUse(directory)) return false
+    try {
+      await rename(directory, previous)
+    } catch (error) {
+      if (busyCodes.has(error.code)) return false
+      throw error
+    }
+  }
+  try {
+    await rename(next, directory)
+  } catch (error) {
+    if (existsSync(previous)) await rename(previous, directory)
+    throw error
+  }
+  return true
+}
+
+let published = false
 try {
-  mkdirSync(next)
+  const windows = path.join(next, 'windows')
   const unpacked = process.arch === 'x64' ? 'win-unpacked' : `win-${process.arch}-unpacked`
+  mkdirSync(next)
   cpSync(path.join(work, 'desktop', unpacked), windows, { recursive: true })
   cpSync(path.join(root, 'dist'), path.join(next, 'web-pwa'), { recursive: true })
   accessSync(path.join(windows, 'MikuLedger.exe'))
-  accessSync(path.join(windows, 'resources', 'app.asar'))
-  accessSync(path.join(next, 'web-pwa', 'sw.js'))
-  mkdirSync(path.join(next,'server'))
-  for(const name of ['syncServer.mjs','winner.mjs','validation.mjs','index.mjs','Dockerfile','README.md']) copyFileSync(path.join(root,'server',name),path.join(next,'server',name))
-  writeFileSync(path.join(next,'server','docker-compose.yml'),readFileSync(path.join(root,'docker-compose.yml'),'utf8').replace('build: ./server','build: .').replace('./dist','../web-pwa'))
-  writeFileSync(path.join(next,'启动手机同步服务.bat'),'@echo off\r\nif not defined DATA_DIR set "DATA_DIR=%~dp0..\\miku-sync-data"\r\nnode "%~dp0server\\index.mjs"\r\npause\r\n')
+  accessSync(path.join(windows, 'resources/app.asar'))
+  accessSync(path.join(next, 'web-pwa/sw.js'))
+  const hasApk = copyAndroidPackage()
   writeFileSync(path.join(next, '启动桌面版.bat'), '@echo off\r\nstart "" "%~dp0windows\\MikuLedger.exe"\r\n')
   const info = [
     `MikuLedger · 接单账本 v${pkg.version}`,
     `构建时间  ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
     `桌面环境  Windows ${process.arch} / Electron ${pkg.devDependencies.electron}`,
     '',
-    'Windows 桌面版',
-    '双击“启动桌面版.bat”或进入 windows 双击 MikuLedger.exe。请保留 windows 整个目录。',
-    '',
-    '手机与网页版',
-    '打开桌面侧栏“账号与同步”，手机连同一 Wi-Fi 扫码，登录同一中心的同一账号。',
-    '独立服务：安装 Node.js 24，关闭占用相同端口的内置中心，然后双击“启动手机同步服务.bat”。独立服务有自己的数据库。',
-    '公网部署参见 server/README.md；安卓 APK 请从 GitHub Actions 的 MikuLedger-android-debug.apk Artifact 或 v* Release 下载。',
-    '将 web-pwa 整个目录托管到 HTTPS 静态站点（本机可使用 localhost）。',
-    '首次联网打开后即可离线使用。在支持的手机浏览器中可选择“添加到主屏幕”。',
-    '',
-    '本地数据保存在当前桌面用户或浏览器中。首次使用会预置三个接单类型，可在首页体验演示数据。',
+    'Windows：双击“启动桌面版.bat”或打开 windows/MikuLedger.exe。移动时请复制整个 windows 文件夹。',
+    hasApk ? `Android：在手机上安装 android/MikuLedger-v${pkg.version}-android.apk。` : 'Android：可从对应版本的 Android 构建获取 APK。',
+    '若更换不同签名的调试 APK，请务必先在旧应用导出 JSON 并保存到应用外。换装后从“数据备份”导入，再登录云端。',
+    '两端均已内置云端同步。打开“账号与同步”，用相同的邮箱和密码登录即可自动同步，无需填写任何 URL 地址。',
+    '首次注册如需邮箱验证，请点击邮件中的确认链接，再回到应用登录。',
+    '首次登录会合并本地历史记录。断网可继续记账，联网后自动补传。退出账号后账本保留在本机。',
+    '网页版：将 web-pwa 整个目录部署到 HTTPS 静态站点，首次加载后可离线打开。',
   ]
   writeFileSync(path.join(next, 'RELEASE_INFO.txt'), '\uFEFF' + info.join('\r\n') + '\r\n')
-  if (existsSync(latest)) {
-    try {
-      await moveDirectory(latest, previous)
-    } catch (error) {
-      if (!busyCodes.has(error.code) || existsSync(previous)) throw error
-      cpSync(latest, previous, { recursive: true, verbatimSymlinks: true })
-      updateInPlace = true
-    }
-    preservePrevious = true
+  let destination = latest
+  published = await publish(latest)
+  if (!published) {
+    console.log('latest 被占用或包含自托管数据，新版将单独发布。')
+    destination = versioned
+    published = await publish(versioned)
+    if (!published) throw Error(`版本目录也被占用；完整新版本已保留在 ${next}`)
   }
-  try {
-    if (updateInPlace) await mirrorContents(next, latest)
-    else await publishDirectory()
-  } catch (error) {
-    if (updateInPlace) await mirrorContents(previous, latest)
-    else if (preservePrevious) await moveDirectory(previous, latest)
-    preservePrevious = false
-    throw error
-  }
-  preservePrevious = false
-  console.log('发布完成', latest)
+  console.log('发布完成', destination)
 } finally {
-  if (!preservePrevious) rmSync(staging, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+  // Preserve both copies if a rollback itself failed or both destinations were busy.
+  if (published || (!existsSync(previous) && !existsSync(next))) {
+    rmSync(staging, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+  }
 }

@@ -69,6 +69,19 @@
   - 同步 `android/` 至 `versionCode 6 / versionName 1.2.0`，发布完整可运行 `v1.2.0` 桌面版。
 - **总参谋验收结果**：134/134 项单元与集成测试 100% 通过；全部 8 份 Playwright 验收与回归脚本通过；21 张桌面/手机三主题截图逐张复审无瑕；发布版 EXE 启动、`/api/health` (`1.2.0`) 与重启持久化通过。
 
+## Iteration 7 · `v1.3.0` 内置 Supabase 云端直连（免填 URL 直接登录 + 跨端实时同步） (`2026-12-09`)
+- **需求来源**：用户反馈——安卓端与电脑端应直接输入账号密码登录并同步数据，不需要填写任何服务器 URL 地址。
+- **云端基础设施（总参谋通过 Supabase MCP 直建并核验）**：
+  - 在用户 Supabase 项目（东京区 `ap-northeast-1`，实测直连可用）执行迁移 `supabase/migrations/20261209150000_create_miku_ledger_sync_schema.sql`：创建 `ledger_user_state`、`ledger_entities`，开启严格行级安全（RLS）并撤销 `anon`/`public` 访问，启用 Supabase Realtime，部署 `SECURITY INVOKER` 原子双向 LWW 同步函数 `public.sync_ledger`。
+  - Supabase Security Advisor 检查 0 安全告警；实库验证匿名请求 401 拒绝、跨账号 0 行泄漏、幂等重传不递增 `server_seq` 与过期修改拦截。
+- **客户端与双端改造（`codex-cli` · `gpt-6.2-astra` `ultra` `fast`）**：
+  - 锁定安装 `@supabase/supabase-js@2.120.0`，将公开项目 URL 与 Publishable Key 内置至 Windows 桌面版和 Android 端（设置 `detectSessionInUrl: false` 保护 Hash 路由）。
+  - 彻底移除界面所有服务器 URL 输入框、测试连接与局域网同步中心卡片，桌面端不再拉起本地 `3939` 端口服务；登录弹窗精简为「邮箱 + 密码」直连登录/注册（完整支持邮箱确认与重发邮件提示、在线改密并注销其他设备、断网离线记账与联网自动补传）。
+  - 接入 Supabase Realtime 跨端实时订阅（实测从手机记一笔到桌面更新仅 ~836 ms），老版 `v1.2.0` 升级自动迁移旧同步状态且 100% 保留本地账本。
+  - 同步 `android/` 至 `versionCode 7 / versionName 1.3.0`，更新本地 `releases/latest/` 为 `v1.3.0`。
+- **总参谋验收结果**：150/150 单元与集成测试通过；9/9 Playwright 脚本通过；25 张三主题桌面/手机截图复审无瑕（确认零 URL 输入框）；真实启动 `releases/latest/windows/MikuLedger.exe` 断网重启持久化验证通过；同步验证 GitHub Actions `v1.3.0` Android APK 构建并同步最新安装包至 `releases/latest/android/`。
+
+
 
 
 

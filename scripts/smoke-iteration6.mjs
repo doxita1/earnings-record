@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createSyncServer } from '../server/syncServer.mjs'
+import { preview } from 'vite'
+import { mockSupabase } from './mock-supabase.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = path.join(root, '.qa-screenshots')
@@ -11,7 +12,10 @@ await Promise.all([output, scratch].map(dir => mkdir(dir, { recursive: true })))
 for (const key of ['TMP', 'TEMP', 'TMPDIR']) process.env[key] = scratch
 const { chromium } = await import('playwright')
 const { expect } = await import('playwright/test')
-const hub = await createSyncServer({ port: 0, dbPath: ':memory:', staticDir: path.join(root, 'dist') })
+const server = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port: 0 } })
+const appUrl = 'http://127.0.0.1:' + server.httpServer.address().port
+const fixed = new Date('2026-12-08T10:00:00Z')
+const cloud = mockSupabase({ now: () => fixed })
 const today = '2026-12-08'
 const errors = []
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
@@ -23,13 +27,14 @@ const themes = [['初音晴空', 'miku-light', ''], ['初音霓虹', 'miku-dark'
 async function newDevice(browser, mobile) {
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
-    isMobile: mobile, hasTouch: mobile, timezoneId: 'Asia/Shanghai', locale: 'zh-CN', reducedMotion: 'reduce',
+    isMobile: mobile, hasTouch: mobile, timezoneId: 'Asia/Shanghai', locale: 'zh-CN', reducedMotion: 'reduce', serviceWorkers: 'block',
   })
+  await cloud.install(context, appUrl)
   const page = await context.newPage()
   page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(8000)
-  await page.clock.setFixedTime(new Date('2026-12-08T10:00:00Z'))
-  await page.goto(hub.localUrl)
+  await page.clock.setFixedTime(fixed)
+  await page.goto(appUrl)
   await page.locator('.hero-add').waitFor()
   return page
 }
@@ -98,10 +103,10 @@ async function signIn(page, register) {
   await page.locator(page.viewportSize().width === 390 ? '.sync-mobile' : '.sync-entry').click()
   const form = dialog(page)
   if (register) await button(form, '注册').click()
-  await form.getByLabel('用户名').fill('待收验收')
+  await form.getByLabel('邮箱', { exact: true }).fill('receivables@example.test')
   await form.getByLabel('密码', { exact: true }).fill('sample-receivable')
   await button(form, register ? '注册并同步' : '登录并同步').click()
-  await form.getByRole('heading', { name: '待收验收 · 已同步' }).waitFor()
+  await expect(form).toContainText('已同步')
   await button(form, '关闭弹窗').click()
 }
 
@@ -109,10 +114,10 @@ async function sync(page) {
   await page.locator(page.viewportSize().width === 390 ? '.sync-mobile' : '.sync-entry').click()
   const form = dialog(page)
   await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/api/sync') && response.status() === 200),
+    page.waitForResponse(response => response.url().endsWith('/rest/v1/rpc/sync_ledger') && response.status() === 200),
     button(form, '立即同步').click(),
   ])
-  await form.getByRole('heading', { name: '待收验收 · 已同步' }).waitFor()
+  await expect(form).toContainText('已同步')
   await button(form, '关闭弹窗').click()
 }
 
@@ -243,8 +248,9 @@ try {
   await button(phone, '撤销').waitFor({ state: 'detached', timeout: 6100 })
   await expect(list).toContainText('920.00')
   assert.deepEqual(errors, [])
+  assert.deepEqual(cloud.errors, [])
   console.log('v1.2.0 通过：桌面/手机三主题、快速记待收、自然日、历史尾款、类型与周期、日历到账、五秒撤销及双端日期往返。')
 } finally {
   await browser?.close()
-  await hub.close()
+  await server.close()
 }

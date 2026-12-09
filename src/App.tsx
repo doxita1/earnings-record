@@ -216,7 +216,15 @@ export default function App() {
         <button className="nav-item" onClick={()=>{setMobileMenu(false);openData(true)}}><Archive/>数据备份</button>
         <div className="nav-separator"/><div className="nav-label with-action">接单类型<button className="icon-btn" title="添加接单类型" onClick={() => {setMobileMenu(false); setModal({kind: 'type'})}}><Plus size={16}/></button></div>
         {activeTypes.map(t => <button key={t.id} className={'nav-item type-nav' + (type?.id === t.id ? ' active' : '')} aria-current={type?.id === t.id ? 'page' : undefined} onClick={() => goto(typeRoute(t.id))}><i className="dot" style={{background: t.color}}/>{t.name}</button>)}
-      </nav><div className="local-status"><Cloud size={18}/><button className="sync-entry" aria-label="账号与同步" onClick={()=>openSync(true)}><b>{account.state.user?.username??'本地模式'}</b><small>{account.status}</small></button>{account.state.user&&<button className="icon-btn" aria-label="立即同步" onClick={account.sync}><RefreshCw size={16} className={account.busy?'sync-spin':''}/></button>}<button className="icon-btn shortcut-help" title="快捷键（?）" aria-label="快捷键" onClick={() => setModal({kind:'shortcuts'})}><CircleHelp size={17}/></button></div>
+      </nav><div className="local-status"><Cloud size={18}/>
+        <button className="sync-entry" aria-label="账号与同步" onClick={() => { setMobileMenu(false); openSync(true) }}>
+          <b>{account.state.user?.displayName ?? '本地模式'}</b><small>{account.status}</small>
+        </button>
+        {account.state.user && <button className="icon-btn" aria-label="立即同步" disabled={account.busy} onClick={account.sync}>
+          <RefreshCw size={16} className={account.busy ? 'sync-spin' : ''}/>
+        </button>}
+        <button className="icon-btn shortcut-help" title="快捷键（?）" aria-label="快捷键" onClick={() => setModal({kind:'shortcuts'})}><CircleHelp size={17}/></button>
+      </div>
     </aside>
     <div className="workspace">
       <header className="topbar">

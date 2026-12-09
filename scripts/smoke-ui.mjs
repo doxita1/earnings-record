@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mockSupabase } from './mock-supabase.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const screenshots = path.join(root, '.qa-screenshots')
@@ -18,7 +19,9 @@ let browser
 try {
   browser = await chromium.launch({headless: true, env: {...process.env, LOCALAPPDATA: temp, APPDATA: temp}})
   for (const [name, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]]) {
-    const context = await browser.newContext({viewport: {width, height}, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', isMobile: name === 'mobile', hasTouch: name === 'mobile'})
+    const context = await browser.newContext({serviceWorkers: 'block', viewport: {width, height}, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', isMobile: name === 'mobile', hasTouch: name === 'mobile'})
+    const cloud = mockSupabase()
+    await cloud.install(context, target)
     const page = await context.newPage()
     const pageErrors = []
     page.on('pageerror', e => pageErrors.push(e.message))
@@ -97,6 +100,7 @@ try {
       await overviewValue.getByText('5,480.01', {exact: false}).waitFor()
     }
     assert.deepEqual(pageErrors, [])
+    assert.deepEqual(cloud.errors, [])
     await context.close()
     console.log(name, width + '×' + height, '首页、主题、周期、演示账本、双维统计和筛选通过')
   }
