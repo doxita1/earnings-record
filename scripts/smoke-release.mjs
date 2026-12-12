@@ -100,7 +100,7 @@ async function verifyDesktop() {
     assert.deepEqual(await account.locator('input').evaluateAll(inputs => inputs.map(input => input.type)), ['email', 'password'])
     assert.doesNotMatch(await account.innerText(), /服务器|局域网|扫码|测试连接|https?:\/\//i)
     mkdirSync(path.join(root, '.qa-screenshots'), { recursive: true })
-    await page.screenshot({ path: path.join(root, '.qa-screenshots/desktop-v1.3-release-login.png'), animations: 'disabled' })
+    await page.screenshot({ path: path.join(root, '.qa-screenshots/desktop-v1.4-release-login.png'), animations: 'disabled' })
     await account.getByRole('button', { name: '关闭弹窗' }).click()
     const state = await app.evaluate(({ app, BrowserWindow, Menu }) => {
       const win = BrowserWindow.getAllWindows()[0]
@@ -127,6 +127,11 @@ async function verifyDesktop() {
     await page.getByRole('button', {name:'自然月（本月）'}).click()
     await page.getByRole('button', {name:'保存目标'}).click()
     await page.getByRole('progressbar', {name:'本月目标进度'}).waitFor()
+    await page.keyboard.press('r')
+    await account.getByLabel('跑单金额（元）').fill('31.27')
+    await account.getByLabel('跑单客户/账号').fill('离线跑单验收')
+    await account.getByRole('button', { name: '保存跑单' }).click()
+    await page.locator('.receivables-preview a').filter({ hasText: '31.27' }).waitFor()
     await offline(false)
     await page.locator('.sync-entry').click()
     await account.getByRole('button', { name: '注册', exact: true }).click()
@@ -137,6 +142,7 @@ async function verifyDesktop() {
       if (!response.url().endsWith('/rest/v1/rpc/sync_ledger') || !response.ok()) return false
       const { changes } = await response.json()
       return changes.orders.some(order => order.amountCents === 7339) &&
+        changes.runaways.some(record => record.amountCents === 3127 && record.client === '离线跑单验收') &&
         changes.templates.some(template => template.name === '交付尾款') &&
         changes.settings.some(settings => settings.goalCents === 300000)
     })
@@ -163,6 +169,9 @@ async function verifyDesktop() {
     assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'miku-dark')
     assert.match(await reopened.locator('.hero-goal').innerText(), /2,926\.61/)
     assert.equal(await reopened.getByRole('progressbar', {name:'本月目标进度'}).getAttribute('aria-valuenow'), '2.4')
+    await reopened.locator('.receivables-preview a[href="#/runaways"]').click()
+    await reopened.locator('.runaway-row').filter({ hasText: '离线跑单验收' }).getByText(/31\.27/).waitFor()
+    await reopened.getByRole('button', { name: '收入总览', exact: true }).click()
     assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds()), bounds)
     await reopened.screenshot({ path: path.join(run, 'desktop-reopened.png') })
     await reopened.locator('.hero-add').click()
@@ -186,7 +195,7 @@ async function verifyDesktop() {
     assert.equal(await pendingWindow.getByLabel('接单金额（元）').inputValue(), '81.45')
     assert.deepEqual(cloud.errors, [])
     console.log('发布 EXE 再次重启后已核对待收款金额和预计收款日期。')
-    console.log('断网及重启后已核对窗口位置、本地账目、待收款、主题、模板和本月目标。')
+    console.log('断网及重启后已核对窗口位置、本地账目、待收款、跑单损失、主题、模板和本月目标。')
   } finally {
     await app?.close()
   }

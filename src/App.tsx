@@ -3,9 +3,12 @@ import { ArrowLeft, CalendarDays, Check, ChevronRight, CircleAlert, CircleHelp, 
 import { getTodayDateString } from './domain/dateUtils'
 import { computeRecentWindowStats } from './domain/stats'
 import { computeReceivablesSummary } from './domain/receivables'
+import { computeRunawaysSummary } from './domain/runaways'
 import { ReceivablesPreview, ReceivablesView } from './components/ReceivablesView'
-import { HandCoins } from 'lucide-react'
-import type { AppSettings, OrderInput, OrderRecord, OrderType, SettingsPatch, TypeInput } from './domain/types'
+import { HandCoins, BadgeAlert } from 'lucide-react'
+import { RunawaysView } from './components/RunawaysView'
+import { RunawayModal } from './components/RunawayModal'
+import type { AppSettings, OrderInput, OrderRecord, OrderType, RunawayInput, RunawayRecord, SettingsPatch, TypeInput } from './domain/types'
 import * as db from './storage/db'
 import { Brand } from './components/Brand'
 import { DetailCards, RecentPanel, SharePanel, SummaryHero, TypeBadge, TypeGrid } from './components/LedgerPanels'
@@ -28,7 +31,7 @@ import './themes/receivables.css'
 
 type Ledger = Awaited<ReturnType<typeof db.loadLedger>>
 type NewOrder = { date?: string; initialPending?: boolean }
-type Modal = ({ kind: 'order'; order?: OrderRecord; initialOrder?: OrderInput; typeId?: string } & NewOrder) | { kind: 'type'; type?: OrderType; nextOrder?: NewOrder } | { kind: 'goal' | 'shortcuts' } | null
+type Modal = ({ kind: 'order'; order?: OrderRecord; initialOrder?: OrderInput; typeId?: string } & NewOrder) | { kind: 'type'; type?: OrderType; nextOrder?: NewOrder } | { kind: 'runaway'; record?: RunawayRecord } | { kind: 'goal' | 'shortcuts' } | null
 type Notice = { id: number; message: string; undo?: () => Promise<void>; error?: boolean }
 const themes = [
   { id: 'miku-light', name: '初音晴空', Icon: Sun },
@@ -38,6 +41,7 @@ const themes = [
 const overview = '#/overview'
 const ordersView = '#/orders'
 const receivablesRoute = '#/receivables'
+const runawaysRoute = '#/runaways'
 const typeRoute = (id: string) => '#/types/' + encodeURIComponent(id)
 const errorText = (e: unknown) => e instanceof Error && /[\u3400-\u9fff]/u.test(e.message) ? e.message : '账本操作失败，请检查本地存储空间并重试'
 
@@ -96,8 +100,9 @@ export default function App() {
   const allRecords = route === ordersView
   const calendar=route==='#/calendar'
   const receivables = route === receivablesRoute
-  const isHome = !allRecords && !type && !calendar && !receivables
-  const title = type?.name ?? (receivables ? '待收款' : calendar ? '日历账本' : allRecords ? '接单记录' : '收入总览')
+  const runawaysPage = route === runawaysRoute
+  const isHome = !allRecords && !type && !calendar && !receivables && !runawaysPage
+  const title = type?.name ?? (runawaysPage ? '跑单记录' : receivables ? '待收款' : calendar ? '日历账本' : allRecords ? '接单记录' : '收入总览')
   const theme = ledger?.settings.theme ?? 'miku-light'
   const days = ledger?.settings.recentDays ?? 30
   useLayoutEffect(() => {
@@ -106,6 +111,7 @@ export default function App() {
   }, [theme])
   const stats = useMemo(() => ledger && computeRecentWindowStats(ledger.orders, ledger.orderTypes, days, type?.id ?? null, today), [ledger, days, type, today])
   const summary = useMemo(() => computeReceivablesSummary(records, today), [records, today])
+  const runawaySummary = useMemo(() => computeRunawaysSummary(ledger?.runaways ?? [], days, today), [ledger?.runaways, days, today])
   function goto(hash: string) { setMobileMenu(false); if (location.hash !== hash) location.hash = hash }
   function persistSettings(patch: SettingsPatch) {
     const saving = settingsQueue.current.then(async () => applyLedger(await db.saveSettings(patch)))
@@ -138,6 +144,7 @@ export default function App() {
       if (e.key.toLowerCase() === 's') { e.preventDefault(); if(account.state.user) void account.sync(); else openSync(true) }
       if (e.key.toLowerCase() === 'n') { e.preventDefault(); add() }
       if (e.key.toLowerCase() === 'p') { e.preventDefault(); add(undefined, undefined, true) }
+      if (e.key.toLowerCase() === 'r') { e.preventDefault(); setMobileMenu(false); setModal({kind: 'runaway'}) }
       if (e.key === '?' || e.key.toLowerCase() === 'g') {
         e.preventDefault()
         setMobileMenu(false)
@@ -170,6 +177,27 @@ export default function App() {
     const newType = current?.nextOrder ? saved.orderTypes.find(t => t.deletedAt === null && t.name === input.name.trim()) : undefined
     setModal(current?.nextOrder ? {kind: 'order', typeId: newType?.id, ...current.nextOrder} : null)
     notify(current?.type ? '接单类型已更新' : '接单类型已创建')
+  }
+  async function saveRunaway(input: RunawayInput) {
+    const record = modal?.kind === 'runaway' ? modal.record : undefined
+    applyLedger(await db.saveRunaway(input, record?.id))
+    setModal(null)
+    notify(record ? '跑单记录已更新' : '跑单记录已保存')
+  }
+  async function removeRunaway(record: RunawayRecord) {
+    try {
+      applyLedger(await db.deleteRunaway(record.id))
+      notify('跑单记录已删除', async () => { applyLedger(await db.restoreRunaway(record.id)) })
+    } catch (e) { notify(errorText(e), undefined, true) }
+  }
+  async function convertOrder(order: OrderRecord) {
+    try {
+      const result = await db.convertOrderToRunaway(order.id, getTodayDateString())
+      applyLedger(result.ledger)
+      notify('待收款已转为跑单记录', async () => {
+        applyLedger(await db.undoConvertOrderToRunaway(order.id, result.runaway.id))
+      })
+    } catch (e) { notify(errorText(e), undefined, true) }
   }
   async function removeType(item: OrderType) {
     applyLedger(await db.deleteOrderType(item.id))
@@ -212,6 +240,7 @@ export default function App() {
         <button className={'nav-item' + (isHome ? ' active' : '')} aria-current={isHome ? 'page' : undefined} onClick={() => goto(overview)}><LayoutDashboard/>收入总览</button>
         <button className={'nav-item' + (allRecords ? ' active' : '')} aria-current={allRecords ? 'page' : undefined} onClick={() => goto(ordersView)}><ReceiptText/>接单记录</button>
         <button className={'nav-item' + (receivables ? ' active' : '')} aria-label="待收款" aria-current={receivables ? 'page' : undefined} onClick={openReceivables}><HandCoins/>待收款{summary.pendingCount > 0 && <span className="receivable-count">{summary.pendingCount}</span>}</button>
+        <button className={'nav-item' + (runawaysPage ? ' active' : '')} aria-label="跑单记录" aria-current={runawaysPage ? 'page' : undefined} onClick={() => goto(runawaysRoute)}><BadgeAlert/>跑单记录{runawaySummary.count > 0 && <span className="runaway-count">{runawaySummary.count}</span>}</button>
         <button className={'nav-item'+(calendar?' active':'')} aria-current={calendar?'page':undefined} onClick={()=>goto('#/calendar')}><CalendarDays/>日历账本</button>
         <button className="nav-item" onClick={()=>{setMobileMenu(false);openData(true)}}><Archive/>数据备份</button>
         <div className="nav-separator"/><div className="nav-label with-action">接单类型<button className="icon-btn" title="添加接单类型" onClick={() => {setMobileMenu(false); setModal({kind: 'type'})}}><Plus size={16}/></button></div>
@@ -239,12 +268,13 @@ export default function App() {
         {failure && <div className="inline-error" role="alert">{failure}</div>}
         {type && <button className="back-link" onClick={() => goto(overview)}><ArrowLeft size={16}/>返回所有接单类型</button>}
         <div className="page-heading"><div><div className="page-title">{type && <TypeBadge type={type}/>}<h1>{title}</h1></div>
-          <div className="date-range"><CalendarDays size={14}/>{receivables ? '截至 ' + today : calendar?'按日查看收入与回款':stats.range.startDate+' ~ '+stats.range.endDate}</div></div>
-          {!calendar && !receivables && <PeriodControl days={days} anchor={today} onChange={recentDays => changeSettings({recentDays})}/>}
+          <div className="date-range"><CalendarDays size={14}/>{runawaysPage ? '全部历史记录' : receivables ? '截至 ' + today : calendar?'按日查看收入与回款':stats.range.startDate+' ~ '+stats.range.endDate}</div></div>
+          {!calendar && !receivables && !runawaysPage && <PeriodControl days={days} anchor={today} onChange={recentDays => changeSettings({recentDays})}/>}
         </div>
-        {receivables ? <ReceivablesView today={today} records={records} types={ledger.orderTypes} summary={summary} stats={stats} onAdd={addPending} onEdit={editOrder} onSettle={toggleStatus} onDelete={removeOrder}/> : calendar ? <CalendarView today={today} records={records} types={ledger.orderTypes} onAdd={add} onEdit={editOrder} onDelete={removeOrder} onToggle={toggleStatus}/> : isHome ? <>
+        {runawaysPage ? <RunawaysView summary={runawaySummary} types={ledger.orderTypes} recentDays={days} searchInput={searchInput} onAdd={() => setModal({kind:'runaway'})} onEdit={record => setModal({kind:'runaway', record})} onDelete={removeRunaway}/> :
+          receivables ? <ReceivablesView today={today} records={records} types={ledger.orderTypes} summary={summary} stats={stats} onAdd={addPending} onEdit={editOrder} onSettle={toggleStatus} onDelete={removeOrder} onConvert={convertOrder}/> : calendar ? <CalendarView today={today} records={records} types={ledger.orderTypes} onAdd={add} onEdit={editOrder} onDelete={removeOrder} onToggle={toggleStatus}/> : isHome ? <>
           <SummaryHero stats={stats} orders={ledger.orders} settings={ledger.settings} onAdd={() => add()} onGoal={() => setModal({kind:'goal'})} feedbackId={feedbackId} onAddPending={() => addPending()} onReceivables={openReceivables} summary={summary}/>
-          <ReceivablesPreview today={today} types={ledger.orderTypes} summary={summary} onAdd={() => addPending()} onOpen={openReceivables} onEdit={editOrder} onSettle={toggleStatus}/>
+          <ReceivablesPreview today={today} types={ledger.orderTypes} summary={summary} runawayCount={runawaySummary.count} runawayLossCents={runawaySummary.totalLossCents} onAdd={() => addPending()} onOpen={openReceivables} onEdit={editOrder} onSettle={toggleStatus}/>
           <TypeGrid types={activeTypes} stats={stats} onOpen={id => goto(typeRoute(id))} onEdit={t => setModal({kind: 'type', type: t})} onAddOrder={add} onAddType={() => setModal({kind: 'type'})}/>
           {trend}
           <div className="overview-panels"><RecentPanel orders={inPeriod} types={ledger.orderTypes} onAll={() => goto(ordersView)} onEdit={editOrder} onDemo={() => void demo()} busy={busyDemo} demoAvailable={records.length === 0 && activeTypes.length > 0}/>
@@ -263,6 +293,7 @@ export default function App() {
     {syncOpen&&<SyncModal account={account} onClose={()=>openSync(false)}/>}
     {modal?.kind === 'goal' && <GoalModal settings={ledger.settings} onClose={() => setModal(null)} onSave={saveGoal}/>}
     {modal?.kind === 'shortcuts' && <ShortcutCard onClose={() => setModal(null)}/>}
+    {modal?.kind === 'runaway' && <RunawayModal record={modal.record} today={today} orderTypes={ledger.orderTypes} runaways={runawaySummary.records} orders={records} onClose={() => setModal(null)} onSave={saveRunaway}/>}
     {modal?.kind === 'order' && <OrderModal key={modal.order ? 'edit-' + modal.order.id : 'new'} orderTypes={ledger.orderTypes} templates={ledger.templates} orders={records} initialTypeId={modal.typeId} initialDate={modal.date} initialOrder={modal.initialOrder} initialPending={modal.initialPending} order={modal.order} onClose={() => setModal(null)} onSave={saveOrder}
       onCopy={initialOrder => setModal({ kind: 'order', initialOrder })}
       onSaveTemplate={async (input, id) => { applyLedger(await db.saveTemplate(input, id)) }}

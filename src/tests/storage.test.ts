@@ -56,7 +56,7 @@ describe('本地降级存储', () => {
   })
   it('重放旧版 localStorage 日志，原账目、偏好与模板原子写入均可持久化', async () => {
     const seed = await db.loadLedger()
-    const { templates, ...old } = seed
+    const { templates, runaways, ...old } = seed
     const { goalScope, goalCents, ...settings } = old.settings
     const key = 'miku-ledger.local.v1'
     localStorage.setItem(key, JSON.stringify({ ...old, settings }))
@@ -145,6 +145,55 @@ describe('本地降级存储', () => {
     expect((await db.loadLedger()).orders[0].deletedAt).toBeTruthy()
     const restored = (await db.restoreOrder(saved.id)).orders[0]
     expect(restored).toMatchObject({ ...edited, id: saved.id, status: 'pending', deletedAt: null, createdAt: saved.createdAt })
+  })
+
+  it('跑单可仅填日期金额，支持编辑与软删除恢复，拒绝无效输入', async () => {
+    const loss = { date:input.date, amountCents:1, typeId:null, client:'', note:'' }
+    for (const amountCents of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(db.saveRunaway({...loss, amountCents})).rejects.toThrow()
+    }
+    await expect(db.saveRunaway({...loss, date:'2024-02-30'})).rejects.toThrow()
+    await expect(db.saveRunaway({...loss, typeId:'missing'})).rejects.toThrow()
+    const [original] = (await db.saveRunaway(loss)).runaways
+    const updated = { ...loss, typeId:input.typeId, client:'顾客', note:'交稿后失联', amountCents:30050 }
+    const edited = (await db.saveRunaway(updated,original.id)).runaways[0]
+    expect(edited).toMatchObject({...updated, id:original.id, createdAt:original.createdAt})
+    expect((await db.deleteRunaway(original.id)).runaways[0].deletedAt).toBeTruthy()
+    await expect(db.saveRunaway(loss,original.id)).rejects.toThrow()
+    expect((await db.restoreRunaway(original.id)).runaways[0]).toMatchObject({...updated, deletedAt:null})
+    expect((await db.loadLedger()).orders).toEqual([])
+  })
+
+  it('同一待收订单重复转换只记一次，归档类型与原预计收款日可无损撤回', async () => {
+    const [original] = (await db.saveOrder({...input, status:'pending', expectedPayDate:'2024-03-10', note:'最终稿', client:'星星'})).orders
+    await db.deleteOrderType(input.typeId)
+    const date = '2024-03-11'
+    const [first, repeated] = await Promise.all([db.convertOrderToRunaway(original.id,date), db.convertOrderToRunaway(original.id,date)])
+    expect(first).toEqual(repeated)
+    expect(first.ledger.runaways).toEqual([first.runaway])
+    expect(first.runaway).toMatchObject({ date, amountCents:original.amountCents, typeId:input.typeId, client:'星星', note:'封面\n最终稿' })
+    expect(first.ledger.orders[0].deletedAt).toBeTruthy()
+    expect(computeRecentWindowStats(first.ledger.orders,first.ledger.orderTypes,1,null,input.date).allTypesTotalCents).toBe(0)
+    const restored = await db.undoConvertOrderToRunaway(original.id,first.runaway.id)
+    expect(restored.orders).toEqual([{...original, updatedAt:restored.orders[0].updatedAt}])
+    expect(restored.runaways[0].deletedAt).toBeTruthy()
+    expect(await db.undoConvertOrderToRunaway(original.id,first.runaway.id)).toEqual(restored)
+    expect(await db.loadLedger()).toEqual(restored)
+  })
+
+  it('操作校验、损失合计或撤销订单合计失败时，两条记录一起回滚', async () => {
+    const [order] = (await db.saveOrder({...input, amountCents:1})).orders
+    await expect(db.convertOrderToRunaway(order.id,input.date)).rejects.toThrow()
+    await db.setOrderStatus(order.id,'pending')
+    const maxLoss = { date:input.date, amountCents:Number.MAX_SAFE_INTEGER, typeId:null, client:'', note:'' }
+    const full = await db.saveRunaway(maxLoss)
+    await expect(db.convertOrderToRunaway(order.id,input.date)).rejects.toThrow()
+    expect(await db.loadLedger()).toEqual(full)
+    await db.deleteRunaway(full.runaways[0].id)
+    const { runaway } = await db.convertOrderToRunaway(order.id,input.date)
+    const fullIncome = await db.saveOrder({...input, amountCents:Number.MAX_SAFE_INTEGER})
+    await expect(db.undoConvertOrderToRunaway(order.id,runaway.id)).rejects.toThrow()
+    expect(await db.loadLedger()).toEqual(fullIncome)
   })
 
   it('复制为今日新单生成可修改的已收款草稿，保存后两笔订单各自独立', async () => {

@@ -15,13 +15,13 @@ export function deviceStorage(): Storage {
 type Entity = SyncChanges[keyof SyncChanges][number]
 const user = { id: 'cloud-user', email: 'studio@example.test', user_metadata: { display_name: '工作室' } }
 const session = { access_token: 'offline-test-token', user }
-const stores = ['orderTypes', 'orders', 'templates', 'settings'] as const
+const stores = ['orderTypes', 'orders', 'templates', 'settings', 'runaways'] as const
 const rows = new Map<string, { store: typeof stores[number]; entity: Entity; seq: number }>()
 let seq = 0
 function transact(since: number, changes: SyncChanges) {
   let acceptedCount = 0
   for (const store of stores) {
-    for (const submitted of changes[store]) {
+    for (const submitted of changes[store] ?? []) {
       const key = store + ':' + submitted.id
       const previous = rows.get(key)?.entity
       let entity = submitted
@@ -33,7 +33,7 @@ function transact(since: number, changes: SyncChanges) {
       }
     }
   }
-  const result: SyncChanges = { orderTypes: [], orders: [], templates: [], settings: [] }
+  const result: SyncChanges = { orderTypes: [], orders: [], templates: [], settings: [], runaways: [] }
   for (const row of rows.values()) if (row.seq > since || since > seq) (result[row.store] as Entity[]).push(row.entity)
   return { data: { changes: result, serverSeq: seq, serverTime: new Date().toISOString(), acceptedCount }, error: null }
 }

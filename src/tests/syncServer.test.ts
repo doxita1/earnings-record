@@ -10,6 +10,25 @@ import type { OrderRecord } from '../domain/types'
 const serverModule = '../../server/syncServer.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
+it('SQLite 同步支持可选跑单集合，旧客户端访问保留云端记录', async () => {
+  const hub = await (await import(serverModule)).createSyncServer({ dbPath:':memory:', port:0 })
+  const post = (route:string, data:unknown, token = '') => fetch(hub.localUrl + '/api/' + route, {
+    method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer ' + token }, body:JSON.stringify(data),
+  })
+  try {
+    const { token } = await (await post('auth/register', { username:'loss-log', password:'password' })).json()
+    const changes = { orders:[], orderTypes:[], templates:[], settings:[] }
+    const sync = (runaways?: unknown) => post('sync', { sinceSeq:0, changes:runaways === undefined ? changes : { ...changes, runaways } }, token)
+    const stamp = '2026-12-12T10:00:00.000Z'
+    const loss = { id:'unpaid', date:'2026-12-12', amountCents:1, typeId:null, client:'', note:'', createdAt:stamp, updatedAt:stamp, deletedAt:null }
+    expect((await (await sync([loss])).json()).changes.runaways).toEqual([loss])
+    expect((await (await sync()).json()).changes).toEqual(changes)
+    expect((await sync([{ ...loss, amountCents:0 }])).status).toBe(400)
+    expect((await sync(null)).status).toBe(400)
+    expect((await (await sync([])).json()).changes.runaways).toEqual([loss])
+  } finally { await hub.close() }
+})
+
 it('两个设备读写预计日并兼容 v1.1 客户端，缺失与显式清空分别处理', async () => {
   const hub = await (await import(serverModule)).createSyncServer({dbPath:':memory:',port:0})
   const post = async (route:string, body:unknown, token = '') => {

@@ -1,14 +1,55 @@
 import { it,expect } from 'vitest'
-import { exportCsv, exportBackup, parseBackup } from '../domain/exportImport'
+import { exportCsv, exportBackup, exportRunawaysToCsv, parseBackup } from '../domain/exportImport'
+import { mergeLedgerSnapshots } from '../domain/syncMerge'
 import type { LedgerSnapshot } from '../domain/types'
 const stamps={createdAt:'2024-02-01T00:00:00.000Z',updatedAt:'2024-02-02T00:00:00.000Z',deletedAt:null}
 const ledger:LedgerSnapshot={
   orderTypes:[{...stamps,id:'type-ppt',name:'演示',icon:'x',color:'#abcdef',sortOrder:0}],
   orders:[{...stamps,id:'record',typeId:'type-ppt',title:'逗,引"号\n换行',note:'',client:'',amountCents:301,date:'2024-02-29',expectedPayDate:'2024-03-07',status:'pending'}],
   templates:[{...stamps,id:'tpl',name:'精修',typeId:'type-ppt',title:'提案',note:'',client:'设计社',amountCents:50000,status:'paid',sortOrder:0}],
+  runaways:[{...stamps,id:'loss',typeId:null,client:'跑单客户',note:'失联',amountCents:129,date:'2024-02-02'}],
   settings:{...stamps,id:'preferences',theme:'minimal',recentDays:30,goalScope:'month',goalCents:600000},
 }
 it('完整备份往返保留实体与偏好',()=>expect(parseBackup(exportBackup(ledger))).toEqual(ledger))
+it.each([1, 2])('兼容未包含跑单的 schemaVersion %i 备份，合并保留已有损失', schemaVersion => {
+  const old = JSON.parse(exportBackup(ledger))
+  old.schemaVersion = schemaVersion
+  delete old.runaways
+  const snapshot = parseBackup(JSON.stringify(old))
+  expect(snapshot.runaways).toEqual([])
+  expect(mergeLedgerSnapshots(ledger, snapshot).runaways).toEqual(ledger.runaways)
+})
+
+it('跑单 CSV 按日期降序输出整数分、历史类型、BOM，并转义公式与引号', () => {
+  const base = ledger.runaways[0]
+  const types = [{ ...ledger.orderTypes[0], name:'=旧类型', deletedAt:stamps.updatedAt }]
+  const csv = exportRunawaysToCsv([
+    base,
+    { ...base, id:'deleted', note:'已删除的损失', deletedAt:stamps.updatedAt },
+    { ...base, id:'new', date:'2024-02-29', client:' @SUM(1)', note:'=引"号', typeId:types[0].id, amountCents:100001 },
+  ], types)
+  expect(csv.split('\r\n')).toEqual([
+    '\uFEFF"被跑单日期","跑单金额(元)","跑单客户","接单类型","备注","更新时间"',
+    `"2024-02-29","1000.01","' @SUM(1)","'=旧类型","'=引""号","${stamps.updatedAt}"`,
+    `"2024-02-02","1.29","跑单客户","不指定","失联","${stamps.updatedAt}"`,
+  ])
+  expect(exportCsv(ledger)).not.toContain('跑单客户')
+})
+
+it.each([{ amountCents:0 }, { amountCents:0.5 }, { typeId:'missing' }, { typeId:'' }, { date:'2024-02-31' }, { note:2 }])(
+  '拒绝无效跑单记录 %o', patch => {
+    const json = JSON.parse(exportBackup(ledger))
+    Object.assign(json.runaways[0], patch)
+    expect(() => parseBackup(JSON.stringify(json))).toThrow(/跑单/)
+  })
+it('备份恢复保留跑单墓碑并拒绝重复 ID 或损坏的集合', () => {
+  const deleted = { ...ledger.runaways[0], deletedAt:stamps.updatedAt }
+  expect(parseBackup(exportBackup({ ...ledger, runaways:[deleted] })).runaways).toEqual([deleted])
+  const json = JSON.parse(exportBackup(ledger))
+  for (const runaways of [null, {}, [deleted, deleted]]) {
+    expect(() => parseBackup(JSON.stringify({ ...json, runaways }))).toThrow(/跑单/)
+  }
+})
 it('CSV 含预计收款日，旧版 JSON 行补全 null', () => {
   const csv = exportCsv(ledger)
   expect(csv.split('\r\n')[0]).toContain('"预计收款日期"')

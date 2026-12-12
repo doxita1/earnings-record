@@ -20,8 +20,8 @@ describe('账本合并', () => {
     expect(mergeEntityLists([deleted], [restored])).toEqual([restored])
   })
   it('首次登录保留本地订单，但默认类型和设置不覆盖云端定制', () => {
-    const local: LedgerSnapshot = { orders: [order], templates: [], orderTypes: [{ ...base, id: 'type-ppt', name: '默认', sortOrder: 0, icon: 'star', color: '#39C5BB' }], settings: { ...base, id: 'preferences', theme: 'minimal', recentDays: 7, goalScope: 'recent', goalCents: 0 } }
+    const local: LedgerSnapshot = { orders: [order], templates: [], runaways: [], orderTypes: [{ ...base, id: 'type-ppt', name: '默认', sortOrder: 0, icon: 'star', color: '#39C5BB' }], settings: { ...base, id: 'preferences', theme: 'minimal', recentDays: 7, goalScope: 'recent', goalCents: 0 } }
     const remote = { orders: [{ ...order, id: 'cloud' }], orderTypes: [{ ...local.orderTypes[0]!, updatedAt: later, name: '定制' }], settings: [{ ...local.settings, updatedAt: later, recentDays: 30 }] }
-    expect(mergeLedgerSnapshots(local, remote)).toEqual({ ...remote, orders: [...remote.orders, order], templates: [], settings: remote.settings[0] })
+    expect(mergeLedgerSnapshots(local, remote)).toEqual({ ...remote, orders: [...remote.orders, order], templates: [], runaways: [], settings: remote.settings[0] })
   })
 })

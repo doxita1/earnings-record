@@ -1,11 +1,11 @@
 import { wins } from '../../server/winner.mjs'
 import { withGoal, withExpectedPayDate } from '../../server/validation.mjs'
-import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderRecord, OrderTemplate, OrderType } from './types'
+import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderRecord, OrderTemplate, OrderType, RunawayRecord } from './types'
 
 type IncomingSettings = Omit<AppSettings, 'goalScope' | 'goalCents'> & Partial<Pick<AppSettings, 'goalScope' | 'goalCents'>>
 type IncomingOrder = Omit<OrderRecord, 'expectedPayDate'> & Partial<Pick<OrderRecord, 'expectedPayDate'>>
-export interface SyncChanges { orderTypes: OrderType[]; orders: IncomingOrder[]; templates: OrderTemplate[]; settings: IncomingSettings[] }
-export type IncomingChanges = Pick<SyncChanges,'orderTypes' | 'orders'> & { templates?: OrderTemplate[]; settings: IncomingSettings[] }
+export interface SyncChanges { orderTypes: OrderType[]; orders: IncomingOrder[]; templates: OrderTemplate[]; runaways: RunawayRecord[]; settings: IncomingSettings[] }
+export type IncomingChanges = Omit<SyncChanges, 'templates' | 'runaways'> & Partial<Pick<SyncChanges, 'templates' | 'runaways'>>
 export function mergeEntityLists<T extends LedgerEntity>(local: T[], remote: T[], preferCloudTie = false): T[] {
   const items = new Map<string, T>()
   for (const item of local) if (wins(item, items.get(item.id))) items.set(item.id, item)
@@ -33,5 +33,6 @@ export function mergeLedgerSnapshots(local: LedgerSnapshot, remote: IncomingChan
   const localOrders = local.orders.map(order => withExpectedPayDate(order, remoteById.get(order.id)))
   return { orders: mergeEntityLists(localOrders, incomingOrders, preferCloudTie), orderTypes: mergeEntityLists(local.orderTypes, remote.orderTypes, preferCloudTie),
     templates: mergeEntityLists(local.templates, remote.templates ?? [], preferCloudTie),
+    runaways: mergeEntityLists(local.runaways, remote.runaways ?? [], preferCloudTie),
     settings: mergeEntityLists([current], candidates, preferCloudTie)[0] }
 }

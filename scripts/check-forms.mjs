@@ -45,6 +45,7 @@ try {
   const uncaught = []
   page.on('pageerror', (error) => uncaught.push(error.message))
   page.setDefaultTimeout(10_000)
+  page.setDefaultNavigationTimeout(60_000)
   await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
   const button = (name) => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')

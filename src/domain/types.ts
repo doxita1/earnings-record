@@ -27,6 +27,16 @@ export interface OrderRecord extends LedgerEntity {
   status: OrderStatus
 }
 
+export interface RunawayRecord extends LedgerEntity {
+  date: string
+  amountCents: number
+  typeId: string | null
+  client: string
+  note: string
+}
+
+export type RunawayInput = Pick<RunawayRecord, 'date' | 'amountCents' | 'typeId' | 'client' | 'note'>
+
 export interface AppSettings extends LedgerEntity {
   theme: ThemeId
   recentDays: number
@@ -48,5 +58,6 @@ export interface LedgerSnapshot {
   orderTypes: OrderType[]
   orders: OrderRecord[]
   templates: OrderTemplate[]
+  runaways: RunawayRecord[]
   settings: AppSettings
 }

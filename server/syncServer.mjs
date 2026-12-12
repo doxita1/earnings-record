@@ -122,7 +122,9 @@ export async function createSyncServer({dbPath, staticDir, host='127.0.0.1', por
       if(route!=='/api/sync'||req.method!=='POST') fail(404,'未找到接口')
       const {sinceSeq,changes,syncVersion}=await body(req)
       const supportsTemplates = changes != null && Object.hasOwn(changes,'templates')
-      const stores = supportsTemplates ? [...legacyStores,'templates'] : legacyStores
+      const stores = [...legacyStores]
+      if (supportsTemplates) stores.push('templates')
+      if (changes != null && Object.hasOwn(changes,'runaways')) stores.push('runaways')
       if(!integer(sinceSeq)||!stores.every(store=>Array.isArray(changes?.[store]) && changes[store].every(entity=>valid(store,entity)))) fail(400,'同步记录格式不正确')
       db.exec('BEGIN IMMEDIATE');let acceptedCount=0
       try {

@@ -1,17 +1,11 @@
-import { Capacitor, registerPlugin } from '@capacitor/core'
 import { useMemo, useState } from 'react'
 import { Archive, Download } from 'lucide-react'
 import { Modal, useModalAction } from './Modal'
 import { exportCsv, exportBackup } from '../domain/exportImport'
 import type { LedgerSnapshot } from '../domain/types'
 import type { RecentDaysRange } from '../domain/dateUtils'
+import { download } from './download'
 
-const backupFiles=registerPlugin<{save:(options:{content:string;mime:string;name:string})=>Promise<void>}>('BackupFiles')
-async function download(content:string, mime:string, name:string) {
-  if(Capacitor.getPlatform()==='android')return backupFiles.save({content,mime:mime.split(';')[0],name})
-  const url=URL.createObjectURL(new Blob([content],{type:mime})), anchor=document.createElement('a')
-  anchor.href=url; anchor.download=name; anchor.click(); setTimeout(()=>URL.revokeObjectURL(url),30000)
-}
 export function DataModal({ledger,range,onClose,onImport}:{ledger:LedgerSnapshot;range:RecentDaysRange;onClose:()=>void;onImport:(backup:string)=>Promise<void>}) {
   const [all,setAll]=useState(false), action=useModalAction()
   const [typeId, setTypeId] = useState('')
@@ -35,7 +29,7 @@ export function DataModal({ledger,range,onClose,onImport}:{ledger:LedgerSnapshot
         </button>
       </div>
     </section>
-    <section><h3>完整账本</h3><p>包含全部类型、记录、常用模板与偏好设置。</p><button disabled={action.busy} onClick={()=>action.run(()=>download(exportBackup(ledger),'application/json','MikuLedger-backup-'+range.endDate+'.json'))}>导出 JSON 备份</button></section>
+    <section><h3>完整账本</h3><p>包含接单记录、跑单记录、接单类型、常用模板与偏好设置。</p><button disabled={action.busy} onClick={()=>action.run(()=>download(exportBackup(ledger),'application/json','MikuLedger-backup-'+range.endDate+'.json'))}>导出 JSON 备份</button></section>
     <section><h3>合并恢复</h3><p>同一条记录保留较新版本，未出现在备份中的记录不变。</p><label className="import-file">选择 JSON 备份<input aria-label="选择 JSON 备份" type="file" disabled={action.busy} accept=".json,application/json" onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void action.run(async()=>onImport(await file.text()))}}/></label>{action.error&&<p className="inline-error" role="alert">{action.error}</p>}</section>
   </div></Modal>
 }

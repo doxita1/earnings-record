@@ -3,13 +3,13 @@ import { addCents } from '../domain/moneyUtils'
 import { readBackup } from '../domain/exportImport'
 import { mergeLedgerSnapshots, type IncomingChanges } from '../domain/syncMerge'
 import { valid, withGoal, withExpectedPayDate } from '../../server/validation.mjs'
-import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderInput, OrderRecord, OrderStatus, OrderTemplate, OrderType, SettingsPatch, TemplateInput, TypeInput } from '../domain/types'
+import type { AppSettings, LedgerEntity, LedgerSnapshot, OrderInput, OrderRecord, OrderStatus, OrderTemplate, OrderType, RunawayInput, RunawayRecord, SettingsPatch, TemplateInput, TypeInput } from '../domain/types'
 
 const databaseName = 'miku-ledger'
 const fallbackKey = 'miku-ledger.local.v1'
 const settingsId = 'preferences'
 const goalMarkerId = 'goal-initialized'
-const storeNames = ['orderTypes', 'orders', 'templates', 'settings'] as const
+const storeNames = ['orderTypes', 'orders', 'templates', 'runaways', 'settings'] as const
 
 function timestamps(id: string, previous?: LedgerEntity): LedgerEntity {
   const now = previous ? Math.max(Date.now(), Date.parse(previous.updatedAt) + 1) : Date.now()
@@ -33,6 +33,7 @@ function initialLedger(): LedgerSnapshot {
     orderTypes: defaults.map((type, sortOrder) => ({ ...seed(type.id), ...type, sortOrder })),
     orders: [],
     templates: [],
+    runaways: [],
     settings: { ...seed(settingsId), theme: 'miku-light', recentDays: 30, goalCents: 0, goalScope: 'recent' },
   }
 }
@@ -52,7 +53,7 @@ function openDatabase(): Promise<IDBDatabase | null> {
     let upgrading = false, blocked = false
     try {
       if (!globalThis.indexedDB) { resolve(null); return }
-      request = globalThis.indexedDB.open(databaseName, 2)
+      request = globalThis.indexedDB.open(databaseName, 3)
     } catch { resolve(null); return }
     request.onupgradeneeded = event => {
       upgrading = true
@@ -63,12 +64,13 @@ function openDatabase(): Promise<IDBDatabase | null> {
         initial.orderTypes.forEach(type => types.add(type))
         db.createObjectStore('orders', { keyPath: 'id' })
         db.createObjectStore('settings', { keyPath: 'id' }).add(initial.settings)
-      } else {
+      } else if (event.oldVersion === 1) {
         const store = request.transaction!.objectStore('settings')
         const settings = store.get(settingsId)
         settings.onsuccess = () => { if (settings.result) store.put(withGoal(settings.result)) }
       }
-      db.createObjectStore('templates', { keyPath: 'id' })
+      if (event.oldVersion < 2) db.createObjectStore('templates', { keyPath: 'id' })
+      if (event.oldVersion < 3) db.createObjectStore('runaways', { keyPath: 'id' })
     }
     request.onerror = () => {
       if (request.error?.name === 'VersionError') reject(new Error('本地账本来自更新版本，请更新应用后打开'))
@@ -97,6 +99,7 @@ interface Changes {
   orderTypes?: OrderType[]
   orders?: OrderRecord[]
   templates?: OrderTemplate[]
+  runaways?: RunawayRecord[]
   settings?: AppSettings
   hasGoal?: boolean
 }
@@ -120,7 +123,7 @@ function ensureSorted(ledger: LedgerSnapshot): LedgerSnapshot {
 // A localStorage write is atomic only for one key. Store each mutation under a unique
 // key so a second tab with a stale read cannot replace unrelated changes.
 type FieldPatch = { id: string; values: Record<string, unknown> }
-type LocalChange = { orderTypes: FieldPatch[]; orders: FieldPatch[]; templates?: FieldPatch[]; settings: FieldPatch[]; hasGoal?: boolean }
+type LocalChange = { orderTypes: FieldPatch[]; orders: FieldPatch[]; templates?: FieldPatch[]; runaways?: FieldPatch[]; settings: FieldPatch[]; hasGoal?: boolean }
 const changePrefix = fallbackKey + '.change.'
 
 function changedFields<T extends LedgerEntity>(current: T[], updates: T[] = []): FieldPatch[] {
@@ -168,7 +171,8 @@ async function accessFallback(change?: Mutation): Promise<LocalState> {
     const raw = storage.getItem(fallbackKey)
     const ledger: LedgerSnapshot = raw === null ? initialLedger() : JSON.parse(raw)
     if (ledger.templates === undefined) ledger.templates = []
-    if (!Array.isArray(ledger.orderTypes) || !Array.isArray(ledger.orders) || !Array.isArray(ledger.templates) || !ledger.settings) {
+    if (ledger.runaways === undefined) ledger.runaways = []
+    if (!Array.isArray(ledger.orderTypes) || !Array.isArray(ledger.orders) || !Array.isArray(ledger.templates) || !Array.isArray(ledger.runaways) || !ledger.settings) {
       throw new Error('本地账本格式异常，无法读取')
     }
     ledger.settings = withGoal(ledger.settings)
@@ -196,6 +200,7 @@ async function accessFallback(change?: Mutation): Promise<LocalState> {
         orderTypes: changedFields(ledger.orderTypes, updates.orderTypes),
         orders: changedFields(ledger.orders, updates.orders),
         templates: changedFields(ledger.templates, updates.templates),
+        runaways: changedFields(ledger.runaways, updates.runaways),
         settings: changedFields([ledger.settings], updates.settings ? [updates.settings] : []),
         hasGoal: updates.hasGoal || undefined,
       }
@@ -224,15 +229,16 @@ async function accessState(change?: Mutation): Promise<LocalState> {
     tx.onabort = () => reject(tx.error ?? new Error('本地账本操作已取消'))
   })
   try {
-    const [orderTypes, orders, templates, settings, goalMarker] = await Promise.all([
+    const [orderTypes, orders, templates, runaways, settings, goalMarker] = await Promise.all([
       readRequest<OrderType[]>(tx.objectStore('orderTypes').getAll()),
       readRequest<OrderRecord[]>(tx.objectStore('orders').getAll()),
       readRequest<OrderTemplate[]>(tx.objectStore('templates').getAll()),
+      readRequest<RunawayRecord[]>(tx.objectStore('runaways').getAll()),
       readRequest<AppSettings | undefined>(tx.objectStore('settings').get(settingsId)),
       readRequest<IDBValidKey | undefined>(tx.objectStore('settings').getKey(goalMarkerId)),
     ])
     if (!settings) throw new Error('找不到账本设置')
-    const ledger = { orderTypes, orders, templates, settings }
+    const ledger = { orderTypes, orders, templates, runaways, settings }
     let hasGoal = goalMarker !== undefined
     if (change) {
       const updates = change(ledger, hasGoal)
@@ -243,10 +249,12 @@ async function accessState(change?: Mutation): Promise<LocalState> {
       for (const item of updates.orderTypes ?? []) tx.objectStore('orderTypes').put(item)
       for (const item of updates.orders ?? []) tx.objectStore('orders').put(item)
       for (const item of updates.templates ?? []) tx.objectStore('templates').put(item)
+      for (const item of updates.runaways ?? []) tx.objectStore('runaways').put(item)
       if (updates.settings) tx.objectStore('settings').put(updates.settings)
       ledger.orderTypes = mergeRecords(orderTypes, updates.orderTypes)
       ledger.orders = mergeRecords(orders, updates.orders)
       ledger.templates = mergeRecords(templates, updates.templates)
+      ledger.runaways = mergeRecords(runaways, updates.runaways)
       ledger.settings = updates.settings ?? settings
     }
     await completed
@@ -290,11 +298,14 @@ function mergeChanges(changes: IncomingChanges | LedgerSnapshot | string, isCurr
       : incomingHasGoal
     const merged = mergeLedgerSnapshots(local, incoming, hasGoal || !incomingHasGoal, !!isCurrent)
     merged.orders.reduce((total,order)=>order.deletedAt ? total : addCents(total,order.amountCents),0)
+    merged.runaways.reduce((total,item)=>item.deletedAt ? total : addCents(total,item.amountCents),0)
     const orders = new Set(local.orders), types = new Set(local.orderTypes), templates = new Set(local.templates)
+    const runaways = new Set(local.runaways)
     return {
       orders: merged.orders.filter(item => !orders.has(item)),
       orderTypes: merged.orderTypes.filter(item => !types.has(item)),
       templates: merged.templates.filter(item => !templates.has(item)),
+      runaways: merged.runaways.filter(item => !runaways.has(item)),
       settings: merged.settings === local.settings ? undefined : merged.settings,
       hasGoal: initializeGoal,
     }
@@ -304,11 +315,12 @@ export interface SyncState {
   provider: 'supabase'
   user: SyncUser | null
   lastServerSeq: number
+  hasRunawaysCursor: boolean
   lastSyncedAt: string | null
   pendingSince: string | null
 }
 export interface SyncUser { id: string; email: string; displayName: string }
-export const emptySync: SyncState = { provider: 'supabase', user: null, lastServerSeq: 0, lastSyncedAt: null, pendingSince: null }
+export const emptySync: SyncState = { provider: 'supabase', user: null, lastServerSeq: 0, hasRunawaysCursor: false, lastSyncedAt: null, pendingSince: null }
 export const syncKey = 'miku-ledger.sync.v2'
 export function loadSyncState(): SyncState {
   try {
@@ -323,6 +335,7 @@ export function loadSyncState(): SyncState {
     return {
       provider: 'supabase', user: { id: user.id, email: user.email, displayName: user.displayName },
       lastServerSeq: Number.isSafeInteger(lastServerSeq) && lastServerSeq >= 0 ? lastServerSeq : 0,
+      hasRunawaysCursor: saved.hasRunawaysCursor === true,
       lastSyncedAt: typeof lastSyncedAt === 'string' && Number.isFinite(Date.parse(lastSyncedAt)) ? lastSyncedAt : null,
       pendingSince: typeof pendingSince === 'string' && Number.isFinite(Date.parse(pendingSince)) ? pendingSince : null,
     }
@@ -346,10 +359,11 @@ function changeDeletion<T extends LedgerEntity>(item: T, deleted: boolean): T {
   return { ...item, ...values, deletedAt: deleted ? values.updatedAt : null }
 }
 
-function checkTotal(orders: OrderRecord[], replacement: OrderRecord) {
+type AmountRecord = Pick<OrderRecord, 'id' | 'amountCents' | 'deletedAt'>
+function checkTotal(records: AmountRecord[], replacement: AmountRecord) {
   let total = replacement.amountCents
-  for (const order of orders) {
-    if (order.id !== replacement.id && order.deletedAt === null) total = addCents(total, order.amountCents)
+  for (const record of records) {
+    if (record.id !== replacement.id && record.deletedAt === null) total = addCents(total, record.amountCents)
   }
 }
 
@@ -416,6 +430,71 @@ export function restoreOrder(id: string): Promise<LedgerSnapshot> {
     const order = changeDeletion(existing(orders, id), false)
     checkTotal(orders, order)
     return { orders: [order] }
+  })
+}
+
+function checkedRunaway({ date, amountCents, typeId, client, note }: RunawayInput, stamps: LedgerEntity, records: RunawayRecord[]): RunawayRecord {
+  const record = { ...stamps, date, amountCents, typeId, client, note }
+  if (!valid('runaways', record)) throw new RangeError('跑单记录无效，请检查日期、金额与选填信息')
+  checkTotal(records, record)
+  return record
+}
+
+export function saveRunaway(input: RunawayInput, id?: string): Promise<LedgerSnapshot> {
+  return access(({ runaways, orderTypes }) => {
+    const previous = id ? existing(runaways, id) : undefined
+    requireActive(previous)
+    if (input.typeId !== null && input.typeId !== previous?.typeId) requireActive(existing(orderTypes, input.typeId))
+    return { runaways: [checkedRunaway(input, timestamps(previous?.id ?? newId(), previous), runaways)] }
+  })
+}
+
+export function deleteRunaway(id: string): Promise<LedgerSnapshot> {
+  return access(({ runaways }) => ({ runaways: [changeDeletion(existing(runaways, id), true)] }))
+}
+
+export function restoreRunaway(id: string): Promise<LedgerSnapshot> {
+  return access(({ runaways }) => {
+    const restored = changeDeletion(existing(runaways, id), false)
+    checkTotal(runaways, restored)
+    return { runaways: [restored] }
+  })
+}
+
+export async function convertOrderToRunaway(orderId: string, runawayDate: string) {
+  // Each store has its own ID namespace. Reusing the order ID makes concurrent
+  // offline conversions converge on one loss when both devices synchronize.
+  const ledger = await access(({ orders, runaways }) => {
+    const order = existing(orders, orderId)
+    const previous = runaways.find(item => item.id === orderId)
+    if (order.status !== 'pending') throw new Error('仅待收款订单可标为跑单')
+    if (order.deletedAt && previous?.deletedAt === null && order.deletedAt === previous.updatedAt) return {}
+    requireActive(order)
+    if (previous && !previous.deletedAt) throw new Error('这笔订单已有跑单记录')
+
+    const deleted = changeDeletion(order, true)
+    const stamps = timestamps(orderId, previous)
+    const updatedAt = deleted.updatedAt > stamps.updatedAt ? deleted.updatedAt : stamps.updatedAt
+    const runaway = checkedRunaway({
+      date: runawayDate, amountCents: order.amountCents, typeId: order.typeId,
+      client: order.client, note: [order.title, order.note].filter(Boolean).join('\n'),
+    }, { ...stamps, updatedAt, deletedAt: null }, runaways)
+    return { orders: [{ ...deleted, updatedAt, deletedAt: updatedAt }], runaways: [runaway] }
+  })
+  return { ledger, runaway: existing(ledger.runaways, orderId) }
+}
+
+export function undoConvertOrderToRunaway(orderId: string, runawayId: string): Promise<LedgerSnapshot> {
+  return access(({ orders, runaways }) => {
+    const order = existing(orders, orderId), runaway = existing(runaways, runawayId)
+    if (orderId !== runawayId) throw new Error('跑单记录与订单不匹配')
+    if (!order.deletedAt && runaway.deletedAt) return {}
+    if (order.status !== 'pending' || !order.deletedAt || runaway.deletedAt || order.deletedAt !== runaway.updatedAt) {
+      throw new Error('记录已变更，无法撤销此次跑单')
+    }
+    const restored = changeDeletion(order, false)
+    checkTotal(orders, restored)
+    return { orders: [restored], runaways: [changeDeletion(runaway, true)] }
   })
 }
 

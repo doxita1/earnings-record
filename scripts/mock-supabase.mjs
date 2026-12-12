@@ -11,7 +11,7 @@ export function mockSupabase({ now = () => new Date(), requireConfirmation = () 
   const sockets = new Map()
   const calls = []
   const errors = []
-  const stores = ['orderTypes', 'orders', 'templates', 'settings']
+  const stores = ['orderTypes', 'orders', 'templates', 'settings', 'runaways']
 
   function issue(account) {
     const issued = Math.floor(now().getTime() / 1000)

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { emptySync, loadLedger, loadSyncState, saveOrder, saveSyncState } from '../storage/db'
+import { convertOrderToRunaway, deleteRunaway, emptySync, loadLedger, loadSyncState, restoreRunaway, saveOrder, saveRunaway, saveSyncState } from '../storage/db'
 import { changeAccountPassword, clearSyncSession, loginAccount, logoutAccount, offlineMessage, performSync, registerAccount, resendConfirmationEmail } from '../sync/syncClient'
 import { subscribeToLedger } from '../sync/useSync'
 import { auth, deviceStorage, resetCloud, rpc, supabase } from './mockSupabase'
@@ -12,6 +12,84 @@ beforeEach(() => {
   resetCloud()
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+const loss = { date:'2026-12-09', amountCents:9876, typeId:null, client:'失联客户', note:'交稿后失联' }
+const login = () => loginAccount('studio@example.test', 'password')
+
+it('双端增量同步跑单的创建、修改、软删除和恢复', async () => {
+  const a = localStorage, b = deviceStorage()
+  await login()
+  const [created] = (await saveRunaway(loss)).runaways
+  await performSync()
+  vi.stubGlobal('localStorage', b)
+  await login()
+  await performSync()
+  expect((await loadLedger()).runaways).toEqual([created])
+  const [edited] = (await saveRunaway({ ...loss, amountCents:23, note:'补记', typeId:'type-ppt' }, created.id)).runaways
+  await performSync()
+  vi.stubGlobal('localStorage', a)
+  await performSync()
+  expect((await loadLedger()).runaways).toEqual([edited])
+  const [deleted] = (await deleteRunaway(created.id)).runaways
+  await performSync()
+  vi.stubGlobal('localStorage', b)
+  await performSync()
+  expect((await loadLedger()).runaways).toEqual([deleted])
+  const [restored] = (await restoreRunaway(created.id)).runaways
+  await performSync()
+  vi.stubGlobal('localStorage', a)
+  await performSync()
+  expect((await loadLedger()).runaways).toEqual([restored])
+  expect((await loadLedger()).orders).toEqual([])
+})
+
+it('保留旧服务端忽略的本地跑单，其他数据可同步，服务端升级后再次上传', async () => {
+  await login()
+  const [order] = (await saveOrder({ ...loss, typeId:'type-ppt', status:'pending', title:'交付' })).orders
+  const { runaway:created } = await convertOrderToRunaway(order.id, loss.date)
+  const normal = rpc.getMockImplementation()!
+  rpc.mockImplementationOnce((name, args) => ({
+    setHeader: (key, value) => ({ abortSignal: async signal => {
+      const legacy = { ...args, p_changes:{ ...args.p_changes, runaways:[] } }
+      const reply = await normal(name, legacy).setHeader(key, value).abortSignal(signal)
+      Reflect.deleteProperty(reply.data.changes, 'runaways')
+      return reply
+    } }),
+  }))
+  await performSync()
+  expect((await loadLedger()).runaways).toEqual([created])
+  expect((await loadLedger()).orders[0].deletedAt).toBeTruthy()
+  expect(loadSyncState().lastServerSeq).toBeGreaterThan(0)
+  expect(loadSyncState().pendingSince).toBeTruthy()
+  expect(loadSyncState().hasRunawaysCursor).toBe(false)
+  rpc.mockClear()
+  await performSync()
+  expect(rpc.mock.calls[0][1].p_changes.runaways).toEqual([created])
+  expect(loadSyncState()).toMatchObject({ pendingSince:null, hasRunawaysCursor:true })
+  vi.stubGlobal('localStorage', deviceStorage())
+  await login()
+  await performSync()
+  const pulled = await loadLedger()
+  expect(pulled.runaways).toEqual([created])
+  expect(pulled.orders[0].deletedAt).toBeTruthy()
+})
+
+it('升级客户端可以补拉旧游标已越过的云端跑单', async () => {
+  await login()
+  const [created] = (await saveRunaway(loss)).runaways
+  await performSync()
+  const state = loadSyncState()
+  vi.stubGlobal('localStorage', deviceStorage())
+  await login()
+  saveSyncState({ ...state, hasRunawaysCursor:false })
+  expect((await loadLedger()).runaways).toEqual([])
+  rpc.mockClear()
+  await performSync()
+  expect(rpc.mock.calls.map(([,args]) => args.p_since_seq)).toEqual([state.lastServerSeq, 0])
+  expect((await loadLedger()).runaways).toEqual([created])
+  await performSync()
+  expect(rpc.mock.calls.at(-1)?.[1].p_since_seq).toBe(state.lastServerSeq)
+})
 
 it.each([
   ['Invalid login credentials', '邮箱或密码错误'],

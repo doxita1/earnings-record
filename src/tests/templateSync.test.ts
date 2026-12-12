@@ -78,7 +78,7 @@ it('双端通过 sync_ledger 增量同步模板新增、修改、软删除、恢
   await performSync()
   const seq = loadSyncState().lastServerSeq
   await performSync()
-  expect(rpc.mock.calls.at(-1)).toEqual(['sync_ledger', { p_since_seq:seq, p_changes:{ orderTypes:[], orders:[], templates:[], settings:[] } }])
+  expect(rpc.mock.calls.at(-1)).toEqual(['sync_ledger', { p_since_seq:seq, p_changes:{ orderTypes:[], orders:[], templates:[], runaways:[], settings:[] } }])
   device(b)
   await login()
   await performSync()

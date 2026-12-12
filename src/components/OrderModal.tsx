@@ -2,7 +2,7 @@
 import { Bookmark, Check, Copy, Pencil, PenLine, Trash2 } from 'lucide-react'
 import { getTodayDateString, shiftDateString } from '../domain/dateUtils'
 import { formatCentsShort, parseYuanToCents } from '../domain/moneyUtils'
-import { copyOrderForToday } from '../domain/orderDraft'
+import { copyOrderForToday, frequentClients } from '../domain/orderDraft'
 import { getQuickExpectedDates } from '../domain/receivables'
 import type { OrderInput, OrderRecord, OrderTemplate, OrderType, TemplateInput } from '../domain/types'
 import { Modal, useModalAction } from './Modal'
@@ -22,22 +22,6 @@ interface OrderModalProps {
   onSaveTemplate: (input: TemplateInput, id: string) => void | Promise<void>
   onDeleteTemplate: (id: string) => void | Promise<void>
   onClose: () => void
-}
-
-function frequentClients(orders: readonly OrderRecord[]): string[] {
-  const clients = new Map<string, { count: number; latest: string }>()
-  for (const order of orders) {
-    const name = order.client.trim()
-    if (order.deletedAt || !name) continue
-    const rank = clients.get(name) ?? { count: 0, latest: '' }
-    rank.count++
-    const lastOrder = order.date + '/' + order.createdAt
-    if (lastOrder > rank.latest) rank.latest = lastOrder
-    clients.set(name, rank)
-  }
-  return [...clients].sort(([a, left], [b, right]) =>
-    right.count - left.count || right.latest.localeCompare(left.latest) || a.localeCompare(b, 'zh-CN')
-  ).slice(0, 5).map(([name]) => name)
 }
 
 export function OrderModal({ orderTypes, templates, orders, initialTypeId, initialPending, initialDate, initialOrder, order,

@@ -12,6 +12,38 @@ function amountText(cents: number) {
   return formatCentsShort(cents).replaceAll(',', '')
 }
 
+export function AmountField({ label, amount, onChange, amountInput, setError }: {
+  label: string
+  amount: string
+  onChange: (amount: string) => void
+} & Pick<OrderFieldsProps, 'amountInput' | 'setError'>) {
+  function addAmount(yuan: number) {
+    try {
+      const cents = amount.trim() ? parseYuanToCents(amount) : 0
+      onChange(amountText(addCents(cents, yuan * 100)))
+      setError('')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '请输入有效金额')
+      amountInput.current?.focus()
+    }
+  }
+  return <div className="lm-amount-panel">
+    <label>
+      <span className="lm-label">{label}</span>
+      <span className="lm-amount-row">
+        <span aria-hidden="true">¥</span>
+        <input ref={amountInput} data-initial-focus type="text" inputMode="decimal" name="amount"
+          autoComplete="off" value={amount} placeholder="0.00" aria-label={label + '（元）'} aria-required="true"
+          onChange={event => { onChange(event.target.value); setError('') }} />
+      </span>
+    </label>
+    <div className="lm-additions" aria-label="快捷加额">
+      {[50, 100, 200, 500].map(value =>
+        <button type="button" key={value} onClick={() => addAmount(value)}>+{value}</button>)}
+    </div>
+  </div>
+}
+
 export function entryDraft(source: Omit<OrderInput, 'date'> | undefined, fallbackTypeId = ''): EntryDraft {
   return {
     amount: source ? amountText(source.amountCents) : '',
@@ -47,33 +79,8 @@ export function OrderFields({ draft, update, types, amountInput, setError, clien
   }
   const extraId = useId()
 
-  function addAmount(yuan: number) {
-    try {
-      const currentCents = draft.amount.trim() ? parseYuanToCents(draft.amount) : 0
-      update({ amount: amountText(addCents(currentCents, yuan * 100)) })
-      setError('')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '请输入有效金额')
-      amountInput.current?.focus()
-    }
-  }
-
   return <>
-    <div className="lm-amount-panel">
-      <label>
-        <span className="lm-label">接单金额</span>
-        <span className="lm-amount-row">
-          <span aria-hidden="true">¥</span>
-          <input ref={amountInput} data-initial-focus type="text" inputMode="decimal" name="amount"
-            autoComplete="off" value={draft.amount} placeholder="0.00" aria-label="接单金额（元）"
-            onChange={event => { update({ amount: event.target.value }); setError('') }} />
-        </span>
-      </label>
-      <div className="lm-additions" aria-label="快捷加额">
-        {[50, 100, 200, 500].map(value =>
-          <button type="button" key={value} onClick={() => addAmount(value)}>+{value}</button>)}
-      </div>
-    </div>
+    <AmountField label="接单金额" amount={draft.amount} onChange={amount => update({ amount })} {...{ amountInput, setError }}/>
     <fieldset className="lm-group payment-group">
       <legend>收款状态</legend>
       <div className="lm-segments lm-payment">

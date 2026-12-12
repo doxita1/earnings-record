@@ -106,8 +106,8 @@ export async function changeAccountPassword(email: string, currentPassword: stri
   }
 }
 
-const stores = ['orderTypes', 'orders', 'templates', 'settings'] as const
-const emptyChanges = (): SyncChanges => ({ orderTypes: [], orders: [], templates: [], settings: [] })
+const stores = ['orderTypes', 'orders', 'templates', 'settings', 'runaways'] as const
+const emptyChanges = (): SyncChanges => ({ orderTypes: [], orders: [], templates: [], settings: [], runaways: [] })
 const signature = (entity: object) => JSON.stringify(entity, Object.keys(entity).sort())
 function withoutGoal(settings: SyncChanges['settings'][number]) {
   const { goalCents, goalScope, ...preferences } = settings
@@ -118,15 +118,18 @@ const maxBatchBytes = 3 * 1024 * 1024 - 256
 const maxBatchCount = 500
 
 interface SyncResult { changes: SyncChanges; serverSeq: number; serverTime: string; acceptedCount: number }
-function readResult(value: unknown): SyncResult {
+function readResult(value: unknown) {
   const result = value as Partial<SyncResult> | null
+  const changes = result?.changes
   if (!result || !Number.isSafeInteger(result.serverSeq) || result.serverSeq! < 0 ||
       !Number.isSafeInteger(result.acceptedCount) || result.acceptedCount! < 0 ||
       typeof result.serverTime !== 'string' || !Number.isFinite(Date.parse(result.serverTime)) ||
-      !stores.every(store => Array.isArray(result.changes?.[store]) && result.changes[store].every(entity => valid(store, entity)))) {
+      !changes || !stores.every(store => (store === 'runaways' && changes[store] === undefined) ||
+        (Array.isArray(changes[store]) && changes[store].every(entity => valid(store, entity))))) {
     throw new Error('云端账本数据格式异常，请稍后重试')
   }
-  return result as SyncResult
+  return { ...result as SyncResult, changes: { ...changes, runaways: changes.runaways ?? [] },
+    supportsRunaways: changes.runaways !== undefined }
 }
 
 export async function performSync() {
@@ -149,6 +152,7 @@ async function syncLedger() {
   if (!isCurrent()) return
   if (!state.lastServerSeq) known.clear()
   let cursor = state.lastServerSeq, batch = emptyChanges(), bytes = 0, count = 0
+  let hasRunawaysCursor = state.hasRunawaysCursor
   let expectedPending = state.pendingSince
 
   async function rpc(since: number, changes: SyncChanges) {
@@ -161,18 +165,20 @@ async function syncLedger() {
 
   async function exchange(final: boolean) {
     if (!isCurrent()) return false
-    let result: SyncResult
+    let result: ReturnType<typeof readResult>
     try {
       result = await rpc(cursor, batch)
       if (!isCurrent()) return false
-      // An older/equal local edit can lose to a row at or before our cursor (e.g. an
-      // imported backup). The normal delta then omits the winner. Recover it before
-      // marking this batch as acknowledged, including after an interrupted offline edit.
-      if (cursor > 0 && result.acceptedCount < count && stores.some(store => {
-        const returned = new Set(result.changes[store].map(entity => entity.id))
-        return batch[store].some(entity => !returned.has(entity.id) && (known.has(store + ':' + entity.id) || state.pendingSince))
-      })) {
-        result = await rpc(0, emptyChanges())
+      if (cursor > 0) {
+        // Old clients could advance the shared cursor past runaway rows they never stored.
+        const discoverRunaways = !hasRunawaysCursor && result.supportsRunaways
+        // A local edit can lose to a row at or before the cursor, outside this delta.
+        const missingWinner = result.acceptedCount < count && stores.some(store => {
+          if (store === 'runaways' && !result.supportsRunaways) return false
+          const returned = new Set(result.changes[store].map(entity => entity.id))
+          return batch[store].some(entity => !returned.has(entity.id) && (known.has(store + ':' + entity.id) || state.pendingSince))
+        })
+        if (discoverRunaways || missingWinner) result = await rpc(0, emptyChanges())
       }
     } catch (cause) {
       if (!isCurrent()) return false
@@ -186,13 +192,18 @@ async function syncLedger() {
     if (stores.some(store => result.changes[store].length)) await applyRemoteChanges(result.changes, isCurrent)
     if (!isCurrent()) return false
     for (const changes of [batch, result.changes]) {
-      for (const store of stores) for (const entity of changes[store]) known.set(store + ':' + entity.id, signature(entity))
+      for (const store of stores) {
+        if (store === 'runaways' && !result.supportsRunaways) continue
+        for (const entity of changes[store]) known.set(store + ':' + entity.id, signature(entity))
+      }
     }
     cursor = result.serverSeq
+    hasRunawaysCursor = result.supportsRunaways
     const current = loadSyncState()
-    const pendingSince = final && current.pendingSince === expectedPending ? null : current.pendingSince || result.serverTime
+    const allStoresSynced = hasRunawaysCursor || snapshot.runaways.length === 0
+    const pendingSince = final && allStoresSynced && current.pendingSince === expectedPending ? null : current.pendingSince || result.serverTime
     if (current.pendingSince === expectedPending) expectedPending = pendingSince
-    saveSyncState({ ...current, lastServerSeq: cursor, lastSyncedAt: result.serverTime, pendingSince })
+    saveSyncState({ ...current, lastServerSeq: cursor, hasRunawaysCursor, lastSyncedAt: result.serverTime, pendingSince })
     batch = emptyChanges()
     bytes = 0
     count = 0
@@ -205,7 +216,7 @@ async function syncLedger() {
     for (const entity of local[store]) {
       const serialized = signature(entity)
       const cached = known.get(store + ':' + entity.id)
-      if (cached === serialized) continue
+      if (cached === serialized && (store !== 'runaways' || hasRunawaysCursor)) continue
       if (store === 'settings' && !hasGoal && cached && signature(withoutGoal(JSON.parse(cached))) === serialized) continue
       const size = encoder.encode(serialized).length + 1
       if (size > maxBatchBytes) throw new Error('单条记录过大，请缩短内容后重试同步')

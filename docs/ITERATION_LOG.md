@@ -81,6 +81,19 @@
   - 同步 `android/` 至 `versionCode 7 / versionName 1.3.0`，更新本地 `releases/latest/` 为 `v1.3.0`。
 - **总参谋验收结果**：150/150 单元与集成测试通过；9/9 Playwright 脚本通过；25 张三主题桌面/手机截图复审无瑕（确认零 URL 输入框）；真实启动 `releases/latest/windows/MikuLedger.exe` 断网重启持久化验证通过；同步验证 GitHub Actions `v1.3.0` Android APK 构建并同步最新安装包至 `releases/latest/android/`。
 
+## Iteration 8 · `v1.4.0` 跑单记录小模块 (`2026-12-12`)
+- **需求来源**：用户需求——新增一个小模块，用于记录被跑单日期和跑单金额，专门记下没给钱直接跑单的客户损失。
+- **云端升级（总参谋通过 Supabase MCP 直建并核验）**：
+  - 应用迁移 `supabase/migrations/20261212151200_add_runaways_store_to_sync.sql`，扩展 `ledger_entities.store_name` 约束与 `public.sync_ledger` 原子同步函数支持 `runaways` 存储集，实库验证通过且 100% 兼容旧版客户端。
+- **核心交付（`codex-cli` · `gpt-6.2-astra` `ultra` `fast`）**：
+  - 独立 `RunawayRecord` 领域模型、IndexedDB `v2 → v3` 无损升级、全链路 Supabase 双向云同步与 JSON/CSV 备份导出，**财务口径完全隔离**（跑单金额绝不计入总收入、已收款、待收款、目标进度或趋势图）。
+  - 2 秒极简录入弹窗 `RunawayModal.tsx`（桌面快捷键 `R`）：仅「跑单金额」和「被跑单日期」必填，跑单客户（含历史客户速选）、关联接单类型与备注均轻量选填；采用初音发饰洋红语义色与青色收入天然区分。
+  - 独立「跑单记录」专页 `RunawaysView.tsx`（`#/runaways`）：展示累计跑单损失、最近 `XX` 天损失、最近跑单日期与最高单笔损失，支持按客户/备注搜索避坑与单独导出 CSV。
+  - 与「待收款」联动：待收明细行新增一键「标为跑单」，原子移出待收并写入跑单记录，支持 5 秒 Toast 一键无损撤回。
+  - 同步 `android/` 至 `versionCode 8 / versionName 1.4.0`，更新本地 `releases/latest/` 桌面版为 `v1.4.0`。
+- **总参谋验收结果**：171/171 单元与集成测试通过；10/10 Playwright 脚本通过；15 张桌面/手机三主题截图审查无瑕；发布版 EXE 断网重启持久化验证通过；同步拉取 GitHub Actions `v1.4.0` Android APK 至 `releases/latest/android/`。
+
+
 
 
 

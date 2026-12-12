@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowRight, Check, HandCoins, Pencil, Plus, Trash2, Wallet } from 'lucide-react'
 import { computeReceivablesSummary, describeExpectedDate } from '../domain/receivables'
 import type { OrderRecord, OrderType } from '../domain/types'
+import { formatCents } from '../domain/moneyUtils'
 import { Money, percentage, type Stats } from './LedgerPanels'
 
 type Summary = ReturnType<typeof computeReceivablesSummary>
@@ -13,10 +14,11 @@ interface ReceivableListProps {
   onSettle: (order: OrderRecord) => void
 }
 
-function ReceivableRow({ order, type, today, onEdit, onSettle, onDelete }: {
+function ReceivableRow({ order, type, today, onEdit, onSettle, onDelete, onConvert }: {
   order: OrderRecord
   type?: OrderType
   onDelete?: (order: OrderRecord) => void
+  onConvert?: (order: OrderRecord) => void
 } & Pick<ReceivableListProps, 'today' | 'onEdit' | 'onSettle'>) {
   const { level, label } = describeExpectedDate(order.expectedPayDate, today)
   const title = order.title || order.client || type?.name || '历史接单'
@@ -30,12 +32,15 @@ function ReceivableRow({ order, type, today, onEdit, onSettle, onDelete }: {
     <b className="receivable-amount"><Money cents={order.amountCents}/></b>
     <div className="receivable-actions">
       <button className="receivable-settle" onClick={() => onSettle(order)}><Check size={15}/>{onDelete ? '已收到' : '确认到账'}</button>
+      {onConvert && <button className="receivable-convert" onClick={() => onConvert(order)}>标为跑单</button>}
       {onDelete && <button className="icon-btn" onClick={() => onDelete(order)} title={'删除 ' + title}><Trash2 size={15}/></button>}
     </div>
   </article>
 }
 
-export function ReceivablesPreview({ summary, types, today, onAdd, onOpen, onEdit, onSettle }: ReceivableListProps & {
+export function ReceivablesPreview({ summary, types, today, runawayCount, runawayLossCents, onAdd, onOpen, onEdit, onSettle }: ReceivableListProps & {
+  runawayCount: number
+  runawayLossCents: number
   onAdd: () => void
   onOpen: () => void
 }) {
@@ -51,6 +56,10 @@ export function ReceivablesPreview({ summary, types, today, onAdd, onOpen, onEdi
     {summary.pendingOrders.slice(0, 4).map(order => <ReceivableRow key={order.id} order={order}
       type={types.find(t => t.id === order.typeId)} {...{ today, onEdit, onSettle }}/>)}
     {!summary.pendingCount && <p className="receivable-empty">暂无待收款。一周一结的订单可以记在这里。</p>}
+    <footer className="runaway-preview-link"><a href="#/runaways">
+      {runawayCount ? `跑单记录：${runawayCount} 笔 · ¥${formatCents(runawayLossCents)}` : '遇到客户跑单？记入跑单记录'}
+      <ArrowRight size={14} aria-hidden="true"/>
+    </a></footer>
   </section>
 }
 
@@ -59,11 +68,12 @@ const groups = [
   ['upcoming', '后续预计'], ['none', '未设预计日期'],
 ] as const
 
-export function ReceivablesView({ records, types, today, stats, summary, onAdd, onEdit, onSettle, onDelete }: ReceivableListProps & {
+export function ReceivablesView({ records, types, today, stats, summary, onAdd, onEdit, onSettle, onDelete, onConvert }: ReceivableListProps & {
   records: OrderRecord[]
   stats: Stats
   onAdd: (typeId?: string) => void
   onDelete: (order: OrderRecord) => void
+  onConvert: (order: OrderRecord) => void
 }) {
   const [filter, setFilter] = useState('')
   const [recent, setRecent] = useState(false)
@@ -124,7 +134,7 @@ export function ReceivablesView({ records, types, today, stats, summary, onAdd, 
         return <section className={'receivable-group ' + level} key={level}>
           <header><h3>{label}</h3><span>{orders.length} 笔</span></header>
           {orders.map(order => <ReceivableRow key={order.id} order={order} type={typeMap.get(order.typeId)}
-            {...{ today, onEdit, onSettle, onDelete }}/>)}
+            {...{ today, onEdit, onSettle, onDelete, onConvert }}/>)}
         </section>
       })}
       {!filtered.pendingCount && <p className="receivable-empty">{filter ? '该类型暂无待收款。' : '暂无待收款。'}</p>}

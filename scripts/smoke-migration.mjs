@@ -102,6 +102,7 @@ try {
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(error.message))
     page.setDefaultTimeout(8000)
+    page.setDefaultNavigationTimeout(60_000)
     await page.clock.setFixedTime(new Date(date))
     await page.goto(url)
     await page.locator('.hero-add').waitFor()
@@ -143,7 +144,7 @@ try {
   await main.clock.setFixedTime(new Date('2026-06-04T08:00:00Z'))
   await main.reload()
   await button(main, '设定阶段目标').waitFor()
-  assert.deepEqual(await physicalDatabase(main), { ...before, version: 2, templates: [],
+  assert.deepEqual(await physicalDatabase(main), { ...before, version: 3, templates: [], runaways: [],
     settings: [{ ...preferences(before), goalScope: 'recent', goalCents: 0 }] })
   await addOrder(main, '339.39', '升级后模板', true)
   await button(main, '设定阶段目标').click()
@@ -176,6 +177,7 @@ try {
   assert.deepEqual(byId(finalBackup.orders), expected)
   assert.deepEqual(byId(finalBackup.orderTypes), byId(merged.orderTypes))
   assert.deepEqual(finalBackup.templates, merged.templates)
+  assert.deepEqual(finalBackup.runaways, merged.runaways)
   assert.deepEqual(finalBackup.settings, preferences(merged))
   assert.deepEqual(errors, [])
   assert.deepEqual(cloud.errors, [])

@@ -12,6 +12,7 @@ const orderFields = ['typeId','amountCents','title','note','client','status']
 const fields = {
   orderTypes: ['name','icon','color','sortOrder'],
   orders: [...orderFields,'date','expectedPayDate'],
+  runaways: ['date','amountCents','typeId','client','note'],
   templates: [...orderFields,'name','sortOrder'],
   settings: ['theme','recentDays','goalScope','goalCents'],
 }
@@ -24,6 +25,8 @@ export function valid(store, entity) {
   if (store === 'settings') return entity.id === 'preferences' && ['miku-light','miku-dark','minimal'].includes(entity.theme) && integer(entity.recentDays) && entity.recentDays > 0
     && (entity.goalCents === undefined || integer(entity.goalCents)) && (entity.goalScope === undefined || ['recent','month'].includes(entity.goalScope))
   if (store === 'orderTypes') return text(entity.name, 4096) && entity.name.trim() && text(entity.icon,128) && typeof entity.color === 'string' && /^#[\da-f]{6}$/i.test(entity.color) && integer(entity.sortOrder)
+  if (store === 'runaways') return naturalDate(entity.date) && integer(entity.amountCents) && entity.amountCents > 0
+    && (entity.typeId === null || id(entity.typeId)) && text(entity.client, 65536) && text(entity.note, 131073)
   if (!id(entity.typeId) || !integer(entity.amountCents) || entity.amountCents <= 0 || !['pending','paid'].includes(entity.status) || !['title','note','client'].every(key => text(entity[key], 65536))) return false
   if (store === 'templates') return text(entity.name,64) && entity.name.trim().length > 0 && integer(entity.sortOrder)
   return naturalDate(entity.date) && (entity.expectedPayDate == null || naturalDate(entity.expectedPayDate))
